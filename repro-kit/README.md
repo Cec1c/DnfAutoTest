@@ -5,7 +5,7 @@
 ## 目录说明
 
 - `sandbox_sdk/provider.py`：标准 `SandboxProvider` 协议（建号/发装/读服务端真值/清场）+ **强制本地回环校验器** + `MockSandboxProvider`。
-- `sandbox_sdk/s5a9_harness.py`：**`Cec1c/ServerS5A9` 隔离回环 Headless Harness 与 `S5A9SandboxProvider`**（无第三方依赖、源码内零硬编码本机路径；支持临时目录 `--storage-provider Sqlite`、动态分配 6 个回环端口、轮询 `ready.json`、`/api/admin/v1/*` + `/health` / `/api/packets` + `--gm-port` + 只读 SQLite 查询 + `stop.request` 优雅停服与零残留清理）。
+- `sandbox_sdk/s5a9_harness.py`：**`Cec1c/ServerS5A9` 隔离回环 Headless Harness 与 `S5A9SandboxProvider`**（无第三方依赖、源码内零硬编码本机路径；M1-A 仅支持隔离的 `--storage-provider Sqlite`、动态分配 6 个回环端口、轮询 `ready.json`、`/api/admin/v1/*` + `/health` / `/api/packets` + `--gm-port` + 只读 SQLite 查询 + `stop.request` 优雅停服与零残留清理）。
 - `specs/examples/`：6 个典型声明式 YAML 复现剧本模板：
   1. `dnf90_town_inventory_smoke.yaml`：90 城镇状态 + 背包结构化格子数据读取（零前台干扰，无截图依赖）；
   2. `dnf90_training_skill_telemetry.yaml`：90 修炼场后台放技能 + 高频采集怪物 HP / 命中段数；

@@ -134,7 +134,6 @@ ALLOWED_LITERAL_QUADS = {
     "1.0.0.1",
     "1.1.1.1",
     "2.0.0.0",
-    "6.3.7.24",
     "8.8.8.8",
     "24.9.12.0",
     "50.7.14.0",
@@ -180,6 +179,8 @@ DB_PLACEHOLDER_WRAPPED_RE = re.compile(
     r"^(?:<[^<>]+>|\$\{[A-Za-z0-9_.-]+\}|\{\{[A-Za-z0-9_.-]+\}\}|%[A-Za-z0-9_.-]+%)$"
 )
 
+# A quoted S5A9 build label is not an allowed network address.
+S5A9_BUILD_RE = re.compile(r'(["\x60])6\.3\.7\.24-x86\1')
 IPV4_RE = re.compile(r"(?<!\d)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)")
 
 WIN_DRIVE_RE = re.compile(
@@ -310,7 +311,7 @@ def scan_repository(root: pathlib.Path) -> tuple[int, list[str]]:
             for m in DB_URI_PWD_RE.finditer(line):
                 if not is_allowed_db_password(m.group(1)):
                     violations.append(f"[DB_URI_PASSWORD] {rel}:{lineno}")
-            for m in IPV4_RE.finditer(line):
+            for m in IPV4_RE.finditer(S5A9_BUILD_RE.sub(" ", line)):
                 a, b, c, d = (int(m.group(i)) for i in range(1, 5))
                 if not is_allowed_ipv4(a, b, c, d):
                     violations.append(f"[PUBLIC_IPV4] {rel}:{lineno} ({a}.***.***.{d})")

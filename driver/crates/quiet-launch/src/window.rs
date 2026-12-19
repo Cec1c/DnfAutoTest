@@ -192,7 +192,8 @@ pub fn release() {
     }
 }
 
-pub const WINDOW_CLASS_BUFFER_LEN: usize = 128;
+// Win32 class names can use 256 UTF-16 units. Reserve the NUL and a truncation sentinel.
+pub const WINDOW_CLASS_BUFFER_LEN: usize = 256 + 2;
 
 /// Parameterized main-window class matcher supporting both exact class names (e.g. DNF 90)
 /// and isolated/multi-instance class prefixes/markers exceeding 32 UTF-16 code units (e.g. DNF 95).
@@ -223,14 +224,16 @@ pub fn class_name_matches(actual: &[u16], matcher: ClassMatcher<'_>) -> bool {
     }
 }
 
-/// Query a window's Win32 class name into a 128-wide UTF-16 buffer and evaluate `matcher`.
+/// Match only a complete Win32 class name.
 pub unsafe fn matches_window_class(window: HWND, matcher: ClassMatcher<'_>) -> bool {
     if window.is_null() {
         return false;
     }
     let mut class = [0u16; WINDOW_CLASS_BUFFER_LEN];
     let length = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
-    length > 0 && class_name_matches(&class[..length as usize], matcher)
+    length > 0
+        && (length as usize) < class.len() - 1
+        && class_name_matches(&class[..length as usize], matcher)
 }
 
 pub fn blocked() -> u32 {
@@ -333,7 +336,12 @@ mod tests {
         assert!(class_name_matches(&to_utf16("CustomApp_D95_42"), isolated));
         assert!(!class_name_matches(&to_utf16("STATIC"), isolated));
 
-        // Verify live Win32 GetClassNameW integration with a 128-wide buffer.
+        // A marker near the Win32 class-name limit must not be truncated.
+        let long = to_utf16(&format!("{}_D95_1", "x".repeat(249)));
+        assert!(long.len() + 1 < WINDOW_CLASS_BUFFER_LEN);
+        assert!(class_name_matches(&long, isolated));
+
+        // Verify live Win32 GetClassNameW integration.
         let hwnd = create_test_window();
         assert!(!hwnd.is_null());
         assert!(unsafe { matches_window_class(hwnd, ClassMatcher::Exact("Static")) }

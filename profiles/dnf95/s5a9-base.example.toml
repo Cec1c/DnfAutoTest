@@ -1,4 +1,4 @@
-# Public S5A9 (DNF 95 x86, ARAD.exe 6.3.7.24) baseline signature & fallback profile.
+# Public S5A9 (DNF 95 x86, ARAD.exe "6.3.7.24-x86") baseline signature & fallback profile.
 # Status: CALIBRATED (M1-A Headless-Ready) - 20/20 signatures statically verified unique
 # (match_count == 1) across ARAD.exe .text. Never locks SizeOfImage.
 # Copy to `profiles/local/s5a9.local.toml` (gitignored) when testing local overrides.

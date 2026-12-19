@@ -230,6 +230,8 @@ FAKE_S5A9_STUB = textwrap.dedent(
         "Commit": "stub",
         "SaveVersion": 225,
     }
+    if os.environ.get("FAKE_S5A9_BAD_READY"):
+        ready_payload["ListenAddress"] = "remote.invalid"
     (log_dir / "ready.json").write_text(json.dumps(ready_payload), encoding="utf-8")
 
     stop_file = log_dir / "stop.request"
@@ -266,6 +268,9 @@ def test_s5a9_config_and_client_args_enforce_loopback(tmp_path: Path):
         S5A9HarnessConfig(server_dll=stub, pvf_path=pvf, resources_dir=res, host="remote.invalid").validate()
     with pytest.raises(ValueError):
         S5A9HarnessConfig(server_dll=stub, pvf_path=pvf, resources_dir=res, storage_provider="Oracle").validate()
+
+    with pytest.raises(LoopbackSafetyError):
+        S5A9HarnessConfig(server_dll=stub, pvf_path=pvf, resources_dir=res, storage_provider="MariaDb").validate()
 
     env = {
         "DAT_S5A9_SERVER_DLL": str(stub),
@@ -355,6 +360,40 @@ def test_s5a9_sandbox_provider_full_offline_lifecycle_and_zero_residue(tmp_path:
     provider.cleanup(receipt.fixture_id)
     assert not provider.harness.is_running()
     assert not work_dir.exists()
+
+
+def test_s5a9_spawn_failure_releases_handles_and_only_removes_owned_dir(tmp_path: Path):
+    stub, pvf, res = _make_stub_files(tmp_path)
+    root = tmp_path / "caller"
+    root.mkdir()
+    marker = root / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+    for work_root in (None, root):
+        harness = S5A9LoopbackHarness(S5A9HarnessConfig(
+            server_dll=stub, pvf_path=pvf, resources_dir=res,
+            dotnet_bin=str(tmp_path / "absent.exe"), work_root=work_root,
+            keep_artifacts_on_error=False,
+        ))
+        with pytest.raises(FileNotFoundError):
+            harness.start()
+        try:
+            assert harness._stdout_handle is None and harness._stderr_handle is None
+            assert harness.work_dir == work_root
+        finally:
+            harness.stop()
+        assert marker.read_text(encoding="utf-8") == "keep"
+
+
+def test_s5a9_harness_rejects_nonlocal_ready_and_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    stub, pvf, res = _make_stub_files(tmp_path)
+    monkeypatch.setenv("FAKE_S5A9_BAD_READY", "1")
+    harness = S5A9LoopbackHarness(S5A9HarnessConfig(
+        server_dll=stub, pvf_path=pvf, resources_dir=res,
+        dotnet_bin=sys.executable, keep_artifacts_on_error=False,
+    ))
+    with pytest.raises(LoopbackSafetyError):
+        harness.start()
+    assert not harness.is_running() and harness.work_dir is None
 
 
 def test_s5a9_harness_reports_early_process_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

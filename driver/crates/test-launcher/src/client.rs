@@ -49,9 +49,19 @@ pub(crate) fn pipe_endpoint_for(driver: &str, nonce_hex: &str) -> String {
 
 fn arg_targets_only_loopback(arg: &str) -> bool {
     // Reject any '?' delimited client launch string whose host segment is non-loopback.
-    let parts: Vec<&str> = arg.split('?').collect();
-    if parts.len() >= 3 && !loopback(parts[1]) {
-        return false;
+    if let Some((_, tail)) = arg.split_once('?') {
+        if !tail.split_once('?').is_some_and(|(host, _)| loopback(host)) {
+            return false;
+        }
+    } else {
+        let (flag, value) = arg.split_once('=').unwrap_or(("", arg));
+        let endpoint = flag.eq_ignore_ascii_case("--server") || flag.eq_ignore_ascii_case("--host");
+        if endpoint || (flag.is_empty() && value.contains(['.', ':'])) {
+            return loopback(value)
+                || value.split_once(':').is_some_and(|(host, port)| {
+                    loopback(host) && port.parse::<u16>().is_ok()
+                });
+        }
     }
     // Also reject any raw IPv4 literal other than 127.0.0.1 in launch arguments.
     for token in arg.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
@@ -357,6 +367,15 @@ mod tests {
         assert!(!arg_targets_only_loopback("99?remote.invalid?7001?0?abc"));
         assert!(arg_targets_only_loopback("99?127.0.0.1?7001?0?abc"));
         assert!(arg_targets_only_loopback("99?localhost?7001?0?abc"));
+        assert!(arg_targets_only_loopback("--server=localhost"));
+        assert!(!arg_targets_only_loopback("99?remote.invalid"));
+        assert!(!arg_targets_only_loopback("--server=remote.invalid"));
+        assert!(!arg_targets_only_loopback("--host=2001:db8::1"));
+        assert!(!arg_targets_only_loopback("remote.invalid"));
+        assert!(arg_targets_only_loopback("127.0.0.1:7001"));
+        assert!(arg_targets_only_loopback("::1"));
+        assert!(!arg_targets_only_loopback("::1:80"));
+        assert!(arg_targets_only_loopback("--config=local.toml"));
 
         let bad_host = parse_client_args(&[
             "--launch-client".into(),

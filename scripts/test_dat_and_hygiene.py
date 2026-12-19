@@ -113,6 +113,7 @@ def test_dat_run_dry_run_enforces_loopback():
     s5a9_payload = json.loads(s5a9_proc.stdout)
     assert s5a9_payload["driver"] == "s5a9"
     assert "--driver" in s5a9_payload["command"] and "s5a9" in s5a9_payload["command"]
+    assert "tester" not in s5a9_proc.stdout and "e10adc39" not in s5a9_proc.stdout
 
     bad_proc = subprocess.run(
         [
@@ -130,6 +131,19 @@ def test_dat_run_dry_run_enforces_loopback():
     )
     assert bad_proc.returncode == 2
     assert "loopback" in bad_proc.stderr.lower()
+
+
+def test_s5a9_build_is_not_a_network_allowlist(tmp_path: pathlib.Path):
+    guard = _load_script("check_public_hygiene")
+    quad = ".".join(("6", "3", "7", "24"))
+    (tmp_path / "sample.md").write_text(
+        f'client_build = "{quad}-x86"\nUse `{quad}-x86`.\nhttp://{quad}:8080\nhost="{quad}"\n',
+        encoding="utf-8",
+    )
+    _, violations = guard.scan_repository(tmp_path)
+    assert [item.split(" (")[0] for item in violations] == [
+        "[PUBLIC_IPV4] sample.md:3", "[PUBLIC_IPV4] sample.md:4"
+    ]
 
 
 def test_hygiene_guard_catches_leaks_and_passes_clean_fixture(tmp_path: pathlib.Path):

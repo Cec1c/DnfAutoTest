@@ -453,7 +453,11 @@ def cmd_run(args: argparse.Namespace) -> int:
             "driver": args.driver,
             "host": args.host,
             "token_source": "ephemeral-256bit-stdin",
-            "command": launcher_cmd,
+            # Native client arguments can contain account names and login digests.
+            "command": [
+                "<redacted>" if i and launcher_cmd[i - 1] == "--client-arg" else arg
+                for i, arg in enumerate(launcher_cmd)
+            ],
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0

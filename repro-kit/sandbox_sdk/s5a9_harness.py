@@ -130,7 +130,6 @@ class S5A9HarnessConfig:
     dotnet_bin: str = "dotnet"
     host: str = "127.0.0.1"
     storage_provider: str = "Sqlite"
-    mariadb_connection_env: str = "S5A9_MARIADB_CONNECTION"
     work_root: Path | None = None
     auto_register: bool = True
     file_logs: bool = True
@@ -145,8 +144,9 @@ class S5A9HarnessConfig:
         assert_loopback_host(self.host)
         if self.host.lower() not in {"127.0.0.1", "localhost"}:
             raise LoopbackSafetyError("ServerS5A9 requires an IPv4 loopback host (127.0.0.1)")
-        if self.storage_provider not in {"Sqlite", "MariaDb"}:
-            raise ValueError("storage_provider must be 'Sqlite' or 'MariaDb'")
+        # A MariaDb connection inherited by the server can point outside the sandbox.
+        if self.storage_provider != "Sqlite":
+            raise LoopbackSafetyError("The isolated S5A9 harness requires Sqlite")
         if self.ready_timeout_sec <= 0 or self.stop_timeout_sec <= 0:
             raise ValueError("Timeouts must be positive")
         if not self.dotnet_bin.strip():
@@ -362,7 +362,7 @@ class S5A9LoopbackHarness:
     def __init__(self, config: S5A9HarnessConfig) -> None:
         config.validate()
         self.config = config
-        self._owns_work_dir = config.work_root is None
+        self._temp_dir: Path | None = None
         self.work_dir: Path | None = None
         self.data_dir: Path | None = None
         self.log_dir: Path | None = None
@@ -387,7 +387,8 @@ class S5A9LoopbackHarness:
                 self.work_dir = self.config.work_root
                 self.work_dir.mkdir(parents=True, exist_ok=True)
             else:
-                self.work_dir = Path(tempfile.mkdtemp(prefix="dat-s5a9-"))
+                self._temp_dir = Path(tempfile.mkdtemp(prefix="dat-s5a9-"))
+                self.work_dir = self._temp_dir
         self.data_dir = self.work_dir / "data"
         self.log_dir = self.work_dir / "logs"
         self.packet_dir = self.work_dir / "packets"
@@ -487,17 +488,17 @@ class S5A9LoopbackHarness:
         cmd = build_launch_command(self.config, self.ports, data_dir, log_dir, packet_dir)
         stdout_path = log_dir / "process.stdout.log"
         stderr_path = log_dir / "process.stderr.log"
-        self._stdout_handle = stdout_path.open("w", encoding="utf-8")
-        self._stderr_handle = stderr_path.open("w", encoding="utf-8")
-        self._proc = subprocess.Popen(
-            cmd,
-            cwd=str(self.config.server_dll.parent),
-            stdout=self._stdout_handle,
-            stderr=self._stderr_handle,
-            text=True,
-            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
         try:
+            self._stdout_handle = stdout_path.open("w", encoding="utf-8")
+            self._stderr_handle = stderr_path.open("w", encoding="utf-8")
+            self._proc = subprocess.Popen(
+                cmd,
+                cwd=str(self.config.server_dll.parent),
+                stdout=self._stdout_handle,
+                stderr=self._stderr_handle,
+                text=True,
+                creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
             self.ready = self._wait_for_ready(prior_ready)
         except Exception:
             self.stop(cleanup_dir=not self.config.keep_artifacts_on_error)
@@ -522,7 +523,10 @@ class S5A9LoopbackHarness:
                     if raw.strip():
                         parsed = json.loads(raw)
                         if isinstance(parsed, dict) and "Pid" in parsed and "ChannelPort" in parsed:
-                            return S5A9ReadyInfo.from_ready_json(parsed)
+                            ready = S5A9ReadyInfo.from_ready_json(parsed)
+                            assert_loopback_host(ready.listen_address)
+                            assert_loopback_host(ready.advertised_address)
+                            return ready
                 except (OSError, json.JSONDecodeError):
                     # File.WriteAllText write window; retry on next poll tick.
                     pass
@@ -819,10 +823,11 @@ class S5A9LoopbackHarness:
                 setattr(self, handle_name, None)
 
         cleaned = False
-        if cleanup_dir and self._owns_work_dir and self.work_dir is not None:
-            shutil.rmtree(self.work_dir, ignore_errors=True)
-            cleaned = not self.work_dir.exists()
+        if cleanup_dir and self._temp_dir is not None and self.work_dir == self._temp_dir:
+            shutil.rmtree(self._temp_dir, ignore_errors=True)
+            cleaned = not self._temp_dir.exists()
             if cleaned:
+                self._temp_dir = None
                 self.work_dir = None
                 self.data_dir = None
                 self.log_dir = None
