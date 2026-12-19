@@ -1,0 +1,51 @@
+# Example 2: Background training-room skill cast + high-frequency structured HP/hit telemetry.
+# Screenshot is optional fallback only (disabled unless requested for visual confirmation).
+spec_version: "1.0"
+id: "REPRO-DNF90-TRAINING-SKILL-TELEMETRY"
+title: "修炼场后台静默释放技能与怪物血量/命中段数实时数据采集"
+game_version: "dnf90"
+targets: ["P1"]
+
+evidence_policy:
+  min_level: "observed"
+  screenshot: "on_failure_optional"
+
+fixture:
+  reset_account: "test_repro_skill_01"
+  character: { slot: "P1", level: 90, skill_ids: [301, 302] }
+  training_room:
+    dummy_hp: 100000000
+    disable_regen: true
+    reset_cooldowns: true
+
+steps:
+  - id: "enter_training"
+    target: "P1"
+    behavior: { name: "training.ensure_ready", version: "1.0" }
+    timeout_ms: 15000
+
+  - id: "sample_before"
+    target: "P1"
+    action: "observe"
+    params: { source: "training.monsters" }
+
+  - id: "cast_target_skill"
+    target: "P1"
+    behavior: { name: "combat.cast_skill_key", version: "1.0" }
+    params: { skill_id: 301, key: "A" }
+    timeout_ms: 3000
+
+  - id: "telemetry_window"
+    target: "P1"
+    action: "observe.series"
+    params:
+      source: "training.monsters"
+      interval_ms: 50
+      duration_ms: 5000
+
+assertions:
+  - source: "telemetry_window"
+    expect:
+      residual_hits_after_skill_end: 0
+      total_hit_count_max: 24
+      client_alive: true

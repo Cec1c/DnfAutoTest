@@ -1,0 +1,54 @@
+# Local private configuration & credentials (NEVER commit)
+.local/
+config/*.local.toml
+config/local/
+*.local.toml
+*.local.json
+*.env
+.env
+.env.*
+secrets/
+private/
+private-ops/
+
+# Local custom client offset overrides & game assets
+profiles/local/
+profiles/*/custom-*.toml
+*.exe
+*.dll
+*.pvf
+*.npk
+*.pak
+*.dmp
+
+# Runtime artifacts, logs, captures, temporary workspaces
+artifacts/
+logs/
+reports/
+captures/
+*.png
+*.jpg
+*.jpeg
+*.log
+.dnf-autotest/
+.game-automation/
+
+# Python & Rust build artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+driver/target/
+target/
+*.pdb
+*.ilk
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

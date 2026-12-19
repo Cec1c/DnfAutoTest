@@ -1,0 +1,39 @@
+# Example 1: Zero-interference background town & inventory structured data readback.
+# No mouse/keyboard stealing, no foreground window focus, no screenshot required.
+spec_version: "1.0"
+id: "SMOKE-DNF90-TOWN-INVENTORY"
+title: "后台静默进城与背包结构化格子数据读取冒烟"
+game_version: "dnf90"   # Switch to "dnf95" to reuse on 95 clients
+targets: ["P1"]
+
+evidence_policy:
+  min_level: "observed"
+  screenshot: "disabled"   # Pure structured data verification
+
+steps:
+  - id: "check_baseline"
+    target: "P1"
+    action: "observe"
+    params: { source: "state" }
+    expect:
+      scene: "town"
+      client_window.foreground: false
+
+  - id: "open_inventory"
+    target: "P1"
+    behavior: { name: "ui.set_panel_open", version: "1.0" }
+    params: { panel: "inventory", open: true }
+    timeout_ms: 5000
+
+  - id: "read_inventory_slots"
+    target: "P1"
+    action: "observe"
+    params: { source: "panel", selector: { panel: "inventory" } }
+    expect:
+      status: "loaded"
+
+  - id: "restore_inventory"
+    target: "P1"
+    behavior: { name: "ui.set_panel_open", version: "1.0" }
+    params: { panel: "inventory", open: false }
+    timeout_ms: 5000

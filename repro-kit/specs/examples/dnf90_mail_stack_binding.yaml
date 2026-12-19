@@ -1,0 +1,46 @@
+# Example 3: Dual-source verification (Client white-box inventory + Server DB truth).
+# Verifies account-bound item stacks never merge into or launder plain stacks on mail claim.
+spec_version: "1.0"
+id: "REPRO-DNF90-MAIL-STACK-BINDING"
+title: "账绑道具跨号邮寄领取防堆叠洗白双源实机回归"
+game_version: "dnf90"
+targets: ["P1"]
+
+evidence_policy:
+  min_level: "observed"
+  screenshot: "on_failure_optional"
+
+fixture:
+  reset_account: "test_repro_mail_01"
+  character: { slot: "P1", name: "ReproReceiver", level: 90 }
+  inventory:
+    - { item_id: 1000001, count: 2, extra: {} }
+  pending_mails:
+    - { item_id: 1000001, count: 1, extra: { attach_type: "account" } }
+
+steps:
+  - id: "ensure_town"
+    target: "P1"
+    action: "observe"
+    params: { source: "state" }
+    expect: { scene: "town" }
+
+  - id: "claim_mail"
+    target: "P1"
+    behavior: { name: "mail.claim_all", version: "1.0" }
+    timeout_ms: 8000
+
+  - id: "read_client_inventory"
+    target: "P1"
+    action: "observe"
+    params: { source: "panel", selector: { panel: "inventory" } }
+
+assertions:
+  - source: "client.inventory"
+    expect:
+      item_id: 1000001
+      distinct_slots: 2
+  - source: "server.db_inventory"
+    expect_slots:
+      - { item_id: 1000001, count: 2, attach_type: "" }
+      - { item_id: 1000001, count: 1, attach_type: "account" }

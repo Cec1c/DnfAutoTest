@@ -1,0 +1,43 @@
+# Copy this file to `config/sandbox.local.toml` (ignored by Git).
+# NEVER commit real private server addresses, tokens, passwords, or local paths.
+
+[target]
+# Supported values: "dnf90" | "dnf95" | "s9a5" | "mock"
+game_version = "dnf90"
+# Architecture is auto-detected from the target executable PE header ("auto" | "x86" | "x64")
+arch = "auto"
+# Local path to your isolated test client executable (set in sandbox.local.toml)
+client_exe = ""
+# Reserved profile field. The offline mock does not load a client or resolve offsets.
+offset_profile = "profiles/dnf90/s5a3-base.example.toml"
+
+[safety]
+# Local-only policy. The doctor rejects unknown safety switches.
+# Game server address used by your local isolated test server
+game_server_host = "127.0.0.1"
+game_server_port = 7001
+
+[quiet]
+# Keep foreground gaming / desktop 100% undisturbed:
+# park test client off-screen, block focus/activation stealing, mute audio via WASAPI.
+offscreen_park = true
+mute_audio = true
+block_foreground_activation = true
+
+[ipc]
+# Named pipe runs with Owner-Only DACL and a random 256-bit per-launch Session Token.
+transport = "named-pipe"
+handshake_timeout_ms = 10000
+
+[sandbox_bridge]
+# Optional local TestFixture HTTP endpoint for automated fixture provisioning & DB truth readback.
+enabled = false
+base_url = "http://127.0.0.1:18080/test-fixture"
+# Token MUST be injected via environment variable (never hardcoded in TOML).
+token_env = "DNF_AUTOTEST_SANDBOX_TOKEN"
+
+[evidence]
+# Structured in-game data is always primary; off-screen screenshots are optional fallback only.
+primary_mode = "structured_data"
+capture_frame_on_failure = false
+output_dir = "artifacts/runs"

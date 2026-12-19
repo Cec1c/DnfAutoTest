@@ -1,0 +1,33 @@
+# Preview profile template for S5A9 (DNF 95 x86, paired with Cec1c/ServerS5A9).
+# Status: PREVIEW - AOB signatures are pending calibration on a clean 95 client binary.
+# Copy to `profiles/local/s5a9.local.toml` (gitignored) when testing local overrides.
+
+[meta]
+id = "dnf95-s5a9-preview"
+status = "preview"
+game_version = "s5a9"
+server_repo = "Cec1c/ServerS5A9"
+arch = "x86"
+pe_machine = 0x014c
+pe_optional_magic = 0x010b
+# Reference preferred image base; runtime resolves via GetModuleHandleW(NULL) + (va - image_base).
+preferred_image_base = 0x00400000
+# Scan only original core sections, ignoring trailing patch sections (never lock SizeOfImage).
+scan_sections = [".tp3", ".text"]
+
+[globals]
+# Pending 95-client AOB calibration:
+# window_manager = 0x0
+# scene_manager = 0x0
+# scene_byte_table = 0x0
+# local_player_manager = 0x0
+
+[vtables]
+# Pending 95-client AOB calibration:
+# inventory = 0x0
+# character_select = 0x0
+# town = 0x0
+
+[signatures]
+# Pending 95-client unique (count=1) AOB patterns & prologues.
+# See profiles/dnf90/s5a3-base.example.toml for the verified S5A3 schema.

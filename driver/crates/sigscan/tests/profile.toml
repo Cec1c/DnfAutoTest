@@ -1,0 +1,6 @@
+arch = "x86"
+sections = [".text"]
+[signatures]
+one = "41 ?? 32"
+none = "00 00"
+overlap = "41 41"
