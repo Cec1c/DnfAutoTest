@@ -2,14 +2,15 @@
 
 ## 当前已验证能力范围
 
-- **M0-A（Mock 与版本契约）**：Windows 本地 Mock、Owner-Only DACL 命名管道 + 一次性 256-bit stdin 会话令牌、回环策略校验、`s5a3`（`dnf90` Ready）与 `s5a9`（`dnf95` Preview）版本契约；
+- **M0-A（Mock 与版本契约）**：Windows 本地 Mock、Owner-Only DACL 命名管道 + 一次性 256-bit stdin 会话令牌、回环策略校验、`s5a3`（`dnf90` Ready）与 `s5a9`（`dnf95` M1-A Headless-Ready）版本契约；
+- **M1-A（S5A9 DNF 95 Headless 适配与回环 Harness）**：`profiles/dnf95/s5a9-base.example.toml` 20/20 唯一 `.text` AOB 基线与 4 处结构偏移契约、`framework` `s5a9` 适配器、`test-launcher --driver s5a9` 命名管道参数化、`quiet-launch` 宽字符类名匹配工具，以及 `repro-kit/sandbox_sdk/s5a9_harness.py`（`ServerS5A9` 临时 SQLite 隔离回环生命周期管理）；M1-B 实机驱动 `driver-s5a9` 进行中；
 - **M0-B1（独立非游戏宿主与离线发布闸门）**：x64/x86 独立非游戏宿主与专用 Mock DLL 联测、离线 PE 特征码扫描（`sigscan`）与 `.autotes` 防污染守卫（`release-guard`）；
 - **M0-B2（S5A3 DNF 90 静默实机闭环）**：Option 1 显式测试宿主（零远程注入、不改客户端本体）+ Option B+ 首帧前屏外停放与进程内键鼠/剪裁/焦点/弹窗/D3D9 窗口化隔离 + WASAPI 静音；支持 9 核心 UI 签名 + 8 白盒背包/网络签名、`s5a3.inventory_slots` 读槽、`s5a3.craft_recipe_slot` 原生 `op25` 发包及可选 `s5a3.capture_frame` 离屏取证；
 - **Agent-First 统一入口**：根目录 `dat.cmd` / `dat.ps1` / `scripts/dat.py` 与 `dat` 控制台命令收口 `doctor`、`versions`、`verify`、`mcp`、`run`，实际命令见[快速上手](QUICKSTART_15MIN.md)。
 
 ## 分层架构总览
 
-下图展示 `DnfAutoTest` (`dat`) 的统一分层，其中 `s5a3`（DNF 90）已完成实机闭环，`s5a9`（DNF 95）处于 Preview 适配阶段。
+下图展示 `DnfAutoTest` (`dat`) 的统一分层，其中 `s5a3`（DNF 90）已完成实机闭环，`s5a9`（DNF 95）已完成 M1-A Headless 适配（M1-B 实机驱动进行中）。
 
 ```mermaid
 flowchart TB
@@ -28,7 +29,7 @@ flowchart TB
     subgraph L1["L1 版本适配与发布守卫层 (driver/ + profiles/)"]
         SIG["sigscan AOB 特征码扫描 + 外置 profile.toml + release-guard (.autotes)"]
         A90["driver-s5a3 (S5A3 DNF 90 · x86 · Ready)"]
-        A95["s5a9 (DNF 95 · x86 · Preview)"]
+        A95["s5a9 (DNF 95 · x86 · M1-A Headless-Ready)"]
         AS9["driver-s9a5 (上游 S9A5 · x64 兼容)"]
         ABI --> A90 & A95 & AS9
         A90 & A95 & AS9 --> SIG

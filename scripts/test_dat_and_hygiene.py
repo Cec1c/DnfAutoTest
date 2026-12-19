@@ -34,7 +34,17 @@ def test_dat_doctor_json_passes():
     assert data["tool"] == "dat"
     assert data["repo"] == "Cec1c/DnfAutoTest"
     names = {c["name"] for c in data["checks"]}
-    assert {"python", "framework", "agents_doc", "agent_skill", "profile_s5a3", "profile_s5a9", "sandbox_policy", "release_guard"} <= names
+    assert {
+        "python",
+        "framework",
+        "agents_doc",
+        "agent_skill",
+        "profile_s5a3",
+        "profile_s5a9",
+        "s5a9_harness",
+        "sandbox_policy",
+        "release_guard",
+    } <= names
 
 
 def test_dat_versions_json_lists_s5a3_and_s5a9():
@@ -51,7 +61,8 @@ def test_dat_versions_json_lists_s5a3_and_s5a9():
     by_id = {item["id"]: item for item in data["versions"]}
     assert by_id["s5a3"]["status"] == "ready"
     assert by_id["s5a3"]["profile_exists"] is True
-    assert by_id["s5a9"]["status"] == "preview"
+    assert by_id["s5a9"]["status"] == "headless-ready"
+    assert by_id["s5a9"]["client_build"] == "6.3.7.24-x86"
     assert by_id["s5a9"]["profile_exists"] is True
 
 
@@ -75,7 +86,33 @@ def test_dat_run_dry_run_enforces_loopback():
     assert ok_proc.returncode == 0, ok_proc.stderr
     payload = json.loads(ok_proc.stdout)
     assert payload["dry_run"] is True
+    assert payload["driver"] == "s5a3"
     assert payload["token_source"] == "ephemeral-256bit-stdin"
+
+    s5a9_proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "dat.py"),
+            "run",
+            "--dry-run",
+            "--driver",
+            "s5a9",
+            "--host",
+            "127.0.0.1",
+            "--profile",
+            "profiles/dnf95/s5a9-base.example.toml",
+            "--client-arg",
+            "99?127.0.0.1?23100?tester?e10adc3949ba59abbe56e057f20f883e?1?0?0?0?0?0?2?0?0?0?0",
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert s5a9_proc.returncode == 0, s5a9_proc.stderr
+    s5a9_payload = json.loads(s5a9_proc.stdout)
+    assert s5a9_payload["driver"] == "s5a9"
+    assert "--driver" in s5a9_payload["command"] and "s5a9" in s5a9_payload["command"]
 
     bad_proc = subprocess.run(
         [

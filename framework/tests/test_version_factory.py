@@ -142,27 +142,58 @@ def test_s5a3_read_capabilities_are_per_target(alias):
 
 
 @pytest.mark.parametrize("alias", ["s5a9", "dnf95"])
-def test_s5a9_preview_adapter_reports_clear_guidance_and_accepts_calibrated_profile(alias):
+def test_s5a9_read_capabilities_match_s5a3_contract(alias):
     from game_automation_framework.game_packages.dnf.client_versions import normalize_target
+    from game_automation_framework.game_packages.dnf.client_versions.s5a9 import (
+        ACTION_EXTENSIONS,
+        ADAPTER_STATUS,
+        CLIENT_BUILD as build,
+        DEFAULT_PROFILE,
+    )
+
+    assert ADAPTER_STATUS == "headless-ready"
+    assert DEFAULT_PROFILE == "profiles/dnf95/s5a9-base.example.toml"
+    assert "s5a9.craft_recipe_slot" in ACTION_EXTENSIONS
 
     config = {"expected_driver": alias, "game_version": alias}
+    original = dict(config)
     assert normalize_target(config) == {"expected_driver": "s5a9", "game_version": "S5A9"}
     assert version_module(alias) is version_module("s5a9")
 
-    with pytest.raises(ApiFault, match="preview") as preview_err:
-        create_version(config, {"driver": "s5a9", "build": "preview", "capabilities": []})
-    assert preview_err.value.code == "UNSUPPORTED_CAPABILITY"
+    info = {
+        "driver": "s5a9",
+        "build": build,
+        "capabilities": ["state.client_window.ready", "state.native_scene", "state.character", "state.position"],
+    }
+    limited = create_version(config, {**info, "session_capabilities": ["state.client_window.ready"]})
+    assert limited.reads == {} and "/scene" not in limited.sampled_fields
+    assert "/details/client_window/ready" in limited.sampled_fields
+    assert "/details/startup_activations_blocked" in limited.sampled_fields
 
-    calibrated = create_version(
-        {**config, "profile_path": "profiles/dnf95/s5a9-base.example.toml"},
-        {
-            "driver": "s5a9",
-            "build": "preview",
-            "capabilities": ["state.client_window.ready", "state.native_scene"],
-            "extensions": [{"name": "s5a9.inventory_slots"}, {"name": "s5a9.capture_frame"}],
-        },
-    )
-    assert "/scene" in calibrated.sampled_fields
-    assert "/details/client_window/ready" in calibrated.state_fields
-    assert set(calibrated.reads) == {"inventory_slots", "capture_frame"}
-    assert calibrated.reads["inventory_slots"].allowed_args == frozenset({"list", "slots"})
+    full = create_version(config, {**info, "extensions": [
+        {"name": "s5a9.inventory_state"},
+        {"name": "s5a9.character_roster"},
+        {"name": "s5a3.inventory_slots"},
+        {"name": "other.warehouse"},
+    ]})
+    assert set(full.reads) == {"inventory_state", "character_roster"}
+    assert {"/scene", "/character", "/position"} <= full.sampled_fields
+    assert full.reads["inventory_state"].allowed_args == frozenset()
+    assert full.reads["character_roster"].native_name == "s5a9.character_roster"
+
+    whitebox = create_version(config, {**info, "extensions": [
+        {"name": "s5a9.inventory_state"},
+        {"name": "s5a9.character_roster"},
+        {"name": "s5a9.inventory_slots"},
+        {"name": "s5a9.craft_recipe_slot"},
+        {"name": "s5a9.capture_frame"},
+    ]})
+    assert set(whitebox.reads) == {"inventory_state", "character_roster", "inventory_slots", "capture_frame"}
+    assert whitebox.reads["inventory_slots"].allowed_args == frozenset({"list", "slots"})
+    assert whitebox.reads["capture_frame"].allowed_args == frozenset({"name"})
+    assert config == original
+
+    for changed in ({"build": "unknown"}, {"build": "preview"}, {"driver": "mock"}, {"driver": "dnf95"}):
+        with pytest.raises(ApiFault) as error:
+            create_version(config, {**info, **changed})
+        assert error.value.code == "VERSION_MISMATCH"

@@ -1,13 +1,13 @@
 # AGENTS.md — DnfAutoTest (`dat`)
 
-`DnfAutoTest` (`dat`, `Cec1c/DnfAutoTest`) 是面向 AI Agent（Antigravity / Claude Code / Codex / Cursor）开箱即用的 DNF 本地自动化测试框架，优先兼容 **S5A3（DNF 90）** 与 **S5A9（DNF 95 Preview）**。
+`DnfAutoTest` (`dat`, `Cec1c/DnfAutoTest`) 是面向 AI Agent（Antigravity / Claude Code / Codex / Cursor）开箱即用的 DNF 本地自动化测试框架，优先兼容 **S5A3（DNF 90 · Ready）** 与 **S5A9（DNF 95 · M1-A Headless-Ready）**。
 
 ## 1. 最快上手（30 秒）
 
 ```powershell
 .\scripts\setup.bat        # 首次初始化 .venv 并安装 framework[test] 与 `dat` 命令
 .\dat.cmd doctor --json    # 结构化自检环境、Profile、回环策略与 release-guard
-.\dat.cmd versions --json  # 查看 S5A3 (ready) / S5A9 (preview) / S9A5 兼容矩阵
+.\dat.cmd versions --json  # 查看 S5A3 (ready) / S5A9 (headless-ready) / S9A5 兼容矩阵
 .\dat.cmd verify           # 0-leak 卫生扫描 + 仓检/架构守卫 + 离线全量 pytest
 .\dat.cmd verify --with-rust  # 追加 Rust 工作区与 sigscan/release-guard 单测
 .\dat.cmd mcp              # 以仓库默认 Skill 启动 MCP Server
@@ -27,8 +27,8 @@
 
 - `driver/`：Rust 白盒驱动与测试宿主工作区（源自 `DogDogWoW/game-client-driver`）；改后须通过 `driver/scripts/check_repository.py`（含 `--architecture`）。
 - `framework/`：Python 编排引擎与 CLI/MCP（源自 `DogDogWoW/game-automation-framework`）；改后须通过 `framework/scripts/check_repository.py`（含 `--architecture`）。
-- `profiles/dnf90/`（S5A3 就绪）与 `profiles/dnf95/`（S5A9 Preview 占位）：外置 AOB 偏移 Profile，不锁 `SizeOfImage`。
-- `repro-kit/`：声明式复现剧本模板与 `SandboxProvider` 抽象接口；私服适配器放被忽略的本地目录。
+- `profiles/dnf90/`（S5A3 就绪）与 `profiles/dnf95/`（S5A9 M1-A 20 项唯一 `.text` AOB 基线）：外置 AOB 偏移 Profile，不锁 `SizeOfImage`。
+- `repro-kit/`：声明式复现剧本模板、`SandboxProvider` 抽象接口与 `ServerS5A9` 隔离回环 Harness（`sandbox_sdk/s5a9_harness.py`）；私服凭据与本地路径放被忽略的本地目录。
 
 ## 4. 标准 RED → GREEN 证据回报
 

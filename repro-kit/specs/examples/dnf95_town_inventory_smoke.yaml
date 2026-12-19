@@ -1,0 +1,41 @@
+# Example (S5A9 / DNF 95): Zero-interference background town & inventory structured data readback.
+# Targets M1-B live driver-s5a9 paired with S5A9SandboxProvider (ServerS5A9 loopback SQLite).
+spec_version: "1.0"
+id: "SMOKE-DNF95-TOWN-INVENTORY"
+title: "DNF 95 后台静默进城与背包结构化格子数据读取冒烟"
+game_version: "dnf95"
+targets: ["P1"]
+
+evidence_policy:
+  min_level: "observed"
+  screenshot: "disabled"
+
+steps:
+  - id: "check_baseline"
+    target: "P1"
+    action: "observe"
+    params: { source: "state" }
+    expect:
+      scene: "town"
+      client_window.foreground: false
+      client_window.onScreen: false
+      client_window.visibleOnScreenCount: 0
+
+  - id: "open_inventory"
+    target: "P1"
+    behavior: { name: "ui.set_panel_open", version: "1.0" }
+    params: { panel: "inventory", open: true }
+    timeout_ms: 5000
+
+  - id: "read_inventory_slots"
+    target: "P1"
+    action: "observe"
+    params: { source: "panel", selector: { panel: "inventory" } }
+    expect:
+      status: "loaded"
+
+  - id: "restore_inventory"
+    target: "P1"
+    behavior: { name: "ui.set_panel_open", version: "1.0" }
+    params: { panel: "inventory", open: false }
+    timeout_ms: 5000

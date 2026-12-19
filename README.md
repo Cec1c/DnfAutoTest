@@ -29,7 +29,7 @@
 1. **Option 1 显式测试插件宿主（零远程注入）**：完全不使用 `CreateRemoteThread`、`WriteProcessMemory`、`VirtualAllocEx`、`QueueUserAPC`、`CREATE_SUSPENDED` 或系统 DLL 劫持；不修改原版客户端 EXE，仅通过隔离测试目录内的第一方显式测试宿主与受控 `test-launcher` 配合最小句柄白名单启动。
 2. **Option B+ 全虚拟化静默运行（零抢鼠标、零抢焦点）**：在客户端首帧之前完成屏外停放与 WASAPI 静音，并在进程内拦截光标移动/限域/捕获/焦点激活/弹窗/SPI 参数与 D3D9 强制窗口化，做到本地跑实机回归时完全不干扰前台桌面操作。
 3. **Owner-Only DACL 命名管道 + 256-bit 会话令牌**：每轮测试由父进程生成一次性随机 256-bit 令牌经非终端 stdin 匿名管道传入，服务端创建仅限当前用户访问的随机命名管道并拒绝远程与越权会话，关闭 stdin（EOF）即优雅退出并清理端点。
-4. **AOB 特征码扫描与多版本适配**：内置离线/运行时 `sigscan` 仅扫描原始核心代码节，不再锁死 `SizeOfImage` 以兼容客户端热补丁扩节；已为 **S5A3（DNF 90）** 落地 9 项核心 UI 签名 + 8 项白盒背包/原生发包签名（`s5a3.inventory_slots`、`s5a3.craft_recipe_slot`、`s5a3.capture_frame`），并为 **S5A9（DNF 95）** 预留统一契约与 Profile 模板。
+4. **AOB 特征码扫描与多版本适配**：内置离线/运行时 `sigscan` 仅扫描原始核心代码节，不再锁死 `SizeOfImage` 以兼容客户端热补丁扩节；已为 **S5A3（DNF 90）** 落地 9 项核心 UI 签名 + 8 项白盒背包/原生发包签名（`s5a3.inventory_slots`、`s5a3.craft_recipe_slot`、`s5a3.capture_frame`），并为 **S5A9（DNF 95）** 完成 M1-A Headless 适配（20/20 `.text` 唯一 AOB 基线、Framework `s5a9` 适配器、`test-launcher --driver s5a9` 与 `ServerS5A9` 隔离回环 Harness）。
 5. **Agent-First 统一入口（`dat` CLI + MCP + Skill + `AGENTS.md`）**：AI Agent 拉取仓库后通过 `dat doctor --json`、`dat versions --json`、`dat verify`、`dat mcp` 即可完成体检、验证与接入，配合声明式复现剧本输出客户端白盒 + 服务端 DB 双源 RED → GREEN 证据。
 
 ## 30 秒快速上手
@@ -67,11 +67,11 @@
 | 版本标识 | 别名 | 对应公开服务端 | 架构 | 当前状态 | 偏移 Profile | 说明 |
 | --- | --- | --- | :---: | :---: | --- | --- |
 | `s5a3` | `dnf90` | [`Cec1c/ServerS5A3`](https://github.com/Cec1c/ServerS5A3) | `x86` | **Ready** | [`profiles/dnf90/s5a3-base.example.toml`](profiles/dnf90/s5a3-base.example.toml) | 已通过 20 轮实机静默起停与真实升级制作图双源 RED → GREEN 闭环验证 |
-| `s5a9` | `dnf95` | [`Cec1c/ServerS5A9`](https://github.com/Cec1c/ServerS5A9) | `x86` | **Preview** | [`profiles/dnf95/s5a9-base.example.toml`](profiles/dnf95/s5a9-base.example.toml) | Framework 适配器与 Profile 模板已就绪，待补实 95 客户端唯一 AOB 特征码 |
+| `s5a9` | `dnf95` | [`Cec1c/ServerS5A9`](https://github.com/Cec1c/ServerS5A9) | `x86` | **Headless-Ready (M1-A)** | [`profiles/dnf95/s5a9-base.example.toml`](profiles/dnf95/s5a9-base.example.toml) | 20/20 唯一 `.text` AOB 基线、`s5a9` 适配器、`test-launcher --driver s5a9` 与 `ServerS5A9` 回环 Harness 已就绪；M1-B 实机驱动进行中 |
 | `s9a5` | — | 上游兼容 | `x64` | **Upstream** | — | 保留上游 64 位适配层与完整契约测试 |
 
 > [!IMPORTANT]
-> 联调本地 **S5A3（DNF 90）** 隔离测试服时，引导频道可监听 `127.0.0.1:7001`，但游戏频道监听与对外广播地址建议使用同机回环地址 `127.0.0.2`——原生 90 客户端的 `AutoSelectChannel` 会将 `127.0.0.1` 当作离线占位地址跳过。
+> 联调本地 **S5A3（DNF 90）** 隔离测试服时，引导频道可监听 `127.0.0.1:7001`，但游戏频道监听与对外广播地址建议使用同机回环地址 `127.0.0.2`——原生 90 客户端的 `AutoSelectChannel` 会将 `127.0.0.1` 当作离线占位地址跳过。**S5A9（DNF 95）** 原生支持全链路 `127.0.0.1` 直连，无需 `127.0.0.2` 变通。
 
 ## 核心命令速查（`dat` CLI）
 
@@ -94,7 +94,7 @@ DnfAutoTest/
 ├── config/sandbox.example.toml      # 回环测试服配置模板（复制为 sandbox.local.toml，已忽略）
 ├── profiles/
 │   ├── dnf90/s5a3-base.example.toml # S5A3 (DNF 90) 9 核心 + 8 白盒 AOB 签名基线
-│   └── dnf95/                       # S5A9 (DNF 95) Preview 说明与占位模板
+│   └── dnf95/                       # S5A9 (DNF 95) M1-A 20 项唯一 AOB 基线与结构偏移说明
 ├── scripts/
 │   ├── dat.py                       # 零第三方依赖统一 CLI 实现
 │   ├── check_public_hygiene.py      # 公开仓库 0-leak 卫生守卫（拦截本机路径/私密标识/密钥/大文件）

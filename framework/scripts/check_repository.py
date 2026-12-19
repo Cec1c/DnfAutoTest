@@ -16,7 +16,7 @@ RETIRED = re.compile(r"(?i)s(?:4a(?:12|21)|8a7e)|v(?:24|45|50)")
 CLIENT_BUILD = re.compile(r"(?i)(?<!\d)\d+(?:\.\d+){3}-x(?:86|64)\b")
 BUILD_SOURCES = {
     f"src/game_automation_framework/game_packages/dnf/client_versions/{version}/__init__.py": arch
-    for version, arch in (("s9a5", "x64"), ("s5a3", "x86"))
+    for version, arch in (("s9a5", "x64"), ("s5a3", "x86"), ("s5a9", "x86"))
 }
 SKIP = {".git", "target", ".venv", "__pycache__", "build", "dist", ".pytest_cache"}
 issues = []
