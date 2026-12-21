@@ -1,0 +1,67 @@
+# Example (S5A9 / DNF 95): Dual-source E2E verification for 95-cap equipment upgrade recipe.
+# Mirrors ServerS5A9 RecipeCraftTcpTests (blueprint 10304473 + equipment 100390005 preserving
+# upgrade=7 and enchant_card_id=100000201) using pure in-town whitebox CMD 25.
+spec_version: "1.0"
+id: "REPRO-DNF95-RECIPE-UPGRADE-PRESERVE"
+title: "DNF 95 设计图原地升级（10304473 + 100390005 保留强化与附魔）双源静默回归"
+game_version: "dnf95"
+targets: ["P1"]
+
+evidence_policy:
+  min_level: "observed"
+  screenshot: "on_failure_optional"
+
+fixture:
+  reset_account: "test_repro_s5a9_01"
+  character: { slot: "P1", name: "RecipeKeep", job: 0, grow_type: 1, level: 95, gold: 10000000 }
+  inventory:
+    - { item_id: 10304473, count: 1 }
+    - { item_id: 100390005, count: 1, upgrade: 7, enchant_card_id: 100000201 }
+    - { item_id: 10159623, count: 40 }
+    - { item_id: 10158964, count: 5 }
+    - { item_id: 3262, count: 100 }
+
+steps:
+  - id: "select_character"
+    target: "P1"
+    action: "act"
+    params: { kind: "select_character", name: "RecipeKeep" }
+    expect:
+      scene: "town"
+      character: "RecipeKeep"
+      client_window.foreground: false
+      client_window.onScreen: false
+      client_window.visibleOnScreenCount: 0
+
+  - id: "open_inventory"
+    target: "P1"
+    action: "act"
+    params: { kind: "set_panel_open", panel: "inventory", open: true }
+    timeout_ms: 5000
+
+  - id: "read_before_slots"
+    target: "P1"
+    action: "extension"
+    params: { name: "s5a9.inventory_slots", args: { list: 0, slots: [9, 10] } }
+
+  - id: "craft_recipe_op25"
+    target: "P1"
+    action: "extension"
+    params: { name: "s5a9.craft_recipe_slot", args: { slot: 9, expectedItemId: 10304473, count: 1 } }
+    timeout_ms: 5000
+
+  - id: "read_after_slots"
+    target: "P1"
+    action: "extension"
+    params: { name: "s5a9.inventory_slots", args: { list: 0, slots: [9, 10] } }
+
+assertions:
+  - source: "server.packet_recent"
+    expect:
+      ack_opcode: 25
+      success: 1
+  - source: "server.db_character"
+    expect:
+      name: "RecipeKeep"
+      preserve_upgrade: 7
+      preserve_enchant_card_id: 100000201

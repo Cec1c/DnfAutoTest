@@ -1,33 +1,150 @@
-# Preview profile template for S5A9 (DNF 95 x86, paired with Cec1c/ServerS5A9).
-# Status: PREVIEW - AOB signatures are pending calibration on a clean 95 client binary.
+# Public S5A9 (DNF 95 x86, ARAD.exe "6.3.7.24-x86") baseline signature & fallback profile.
+# Status: CALIBRATED (M1-A Headless-Ready) - 20/20 signatures statically verified unique
+# (match_count == 1) across ARAD.exe .text. Never locks SizeOfImage.
 # Copy to `profiles/local/s5a9.local.toml` (gitignored) when testing local overrides.
 
 [meta]
-id = "dnf95-s5a9-preview"
-status = "preview"
+id = "dnf95-s5a9-base"
+status = "headless-ready"
 game_version = "s5a9"
+client_build = "6.3.7.24-x86"
+executable_name = "ARAD.exe"
 server_repo = "Cec1c/ServerS5A9"
 arch = "x86"
 pe_machine = 0x014c
 pe_optional_magic = 0x010b
 # Reference preferred image base; runtime resolves via GetModuleHandleW(NULL) + (va - image_base).
 preferred_image_base = 0x00400000
-# Scan only original core sections, ignoring trailing patch sections (never lock SizeOfImage).
-scan_sections = [".tp3", ".text"]
+# Core 95 game logic resides in .text (unlike S5A3 where .tp3 held primary code; never lock SizeOfImage).
+scan_sections = [".text"]
 
 [globals]
-# Pending 95-client AOB calibration:
-# window_manager = 0x0
-# scene_manager = 0x0
-# scene_byte_table = 0x0
-# local_player_manager = 0x0
+window_manager = 0x062EF53C
+scene_manager = 0x062EE560
+scene_byte_table = 0x0598F400
+local_player_manager = 0x062EF4F8
 
 [vtables]
-# Pending 95-client AOB calibration:
-# inventory = 0x0
-# character_select = 0x0
-# town = 0x0
+inventory = 0x05578F74
+character_select = 0x0596A3F4
+town = 0x0596B68C
+key_notice = 0x052F6C54
+main_menu_v2 = 0x059437C4
+popup_message = 0x0530E46C
 
-[signatures]
-# Pending 95-client unique (count=1) AOB patterns & prologues.
-# See profiles/dnf90/s5a3-base.example.toml for the verified S5A3 schema.
+# Verified unique (count=1) AOB signatures across original S5A9 .text core code section.
+# Each entry also carries its baseline VA as fast-path hint (validated against prologue bytes first).
+[signatures.open_window]
+hint_va = 0x036DB2F0
+pattern = "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC 34 53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 8B F9 E8 ?? ?? ?? ?? 8B C8 E8"
+prologue = "55 8B EC 6A FF 68"
+
+[signatures.close_window]
+hint_va = 0x036D5AD0
+pattern = "55 8B EC 83 EC 28 8B 45 08 89 4D FC 3D 59 06 00 00 0F 84"
+prologue = "55 8B EC 83 EC 28 8B 45 08"
+
+[signatures.is_visible_chain]
+hint_va = 0x03C8E2D0
+pattern = "55 8B EC 51 8B 81 88 00 00 00 81 C1 84 00 00 00 33 D2 56 89"
+prologue = "55 8B EC 51 8B 81 88 00 00 00 81 C1 84 00 00 00"
+
+[signatures.confirm_notice]
+hint_va = 0x03789300
+pattern = "55 8B EC 83 EC 18 53 8B D9 8B 43 04 56 57 85 C0 74 04 C6 40 3C 01"
+prologue = "55 8B EC 83 EC 18 53 8B D9"
+
+[signatures.focus_character]
+hint_va = 0x03B552B0
+pattern = "55 8B EC 83 EC 10 56 8B F1 8B 86 A8 00 00 00 2B 86 A4 00 00 00 57 8B 7D 08"
+prologue = "55 8B EC 83 EC 10 56 8B F1"
+
+[signatures.enter_character]
+hint_va = 0x03B55580
+pattern = "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC 60 A1 ?? ?? ?? ?? 33 C5 89 45 F0 53 56 57 50 8D 45 F4 64 A3 00 00 00 00 8A 45 0C 8B 75 08 8B D9 8A 4D 10"
+prologue = "55 8B EC 6A FF 68"
+
+[signatures.entry_confirmation]
+hint_va = 0x03B43E90
+pattern = "55 8B EC 51 56 8B F1 8B 8E 08 01 00 00 57 85 C9 0F 88"
+prologue = "55 8B EC 51 56 8B F1"
+
+[signatures.entry_restriction]
+hint_va = 0x03B4AF00
+pattern = "55 8B EC 51 53 56 57 8B F9 8B 9F 08 01 00 00 85 DB 0F 88"
+prologue = "55 8B EC 51 53 56 57 8B F9"
+
+[signatures.inv_push_221]
+hint_va = 0x025402CD
+pattern = "68 DD 00 00 00 50 C7 45 FC FF FF FF FF 8B CE E8"
+prologue = "68 DD 00 00 00 50 C7 45 FC FF FF FF FF"
+
+# Whitebox inventory & native packet builder signatures (resolved via sigscan; degrade gracefully if absent).
+[signatures.item_at]
+hint_va = 0x02908AC0
+pattern = "55 8B EC 8B 45 08 56 83 F8 03 74 0A 83 F8 11 75 26 8D 70 F0 EB 02 33 F6"
+prologue = "55 8B EC 8B 45 08 56"
+
+[signatures.item_info_id]
+hint_va = 0x004E8D70
+pattern = "56 6A 01 6A 32 8D 71 04 6A 04 56 E8 ?? ?? ?? ?? 8B 06 83 C4 10 5E C3"
+prologue = "56 6A 01 6A 32 8D 71 04"
+
+[signatures.net_singleton]
+hint_va = 0x03BDEDD0
+pattern = "A1 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC CC CC 8A 81 C4 10 40 00 C3"
+prologue = "A1 D4 CD 46 06 C3"
+
+[signatures.net_begin_op]
+hint_va = 0x03BDF610
+pattern = "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC 18 A1 ?? ?? ?? ?? 33 C5 89 45 F0 53 56 57 50 8D 45 F4 64 A3 00 00 00 00 8B F1 8A 46 08 84 C0 75 0A B8 54 00 00 80"
+prologue = "55 8B EC 6A FF 68"
+
+[signatures.net_write_u8]
+hint_va = 0x03BDF720
+pattern = "55 8B EC 80 79 08 00 75 09 B8 54 00 00 80 5D C2 04 00 FF 81 2C 0C 40 00 6A 01"
+prologue = "55 8B EC 80 79 08 00"
+
+[signatures.net_write_u16]
+hint_va = 0x03BDF750
+pattern = "55 8B EC 80 79 08 00 75 09 B8 54 00 00 80 5D C2 04 00 83 81 2C 0C 40 00 02 6A 02"
+prologue = "55 8B EC 80 79 08 00"
+
+[signatures.net_write_u32]
+hint_va = 0x03BDF780
+pattern = "55 8B EC 80 79 08 00 75 09 B8 54 00 00 80 5D C2 04 00 83 81 2C 0C 40 00 04 6A 04"
+prologue = "55 8B EC 80 79 08 00"
+
+[signatures.net_flush]
+hint_va = 0x03BE0FF0
+pattern = "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 B8 50 00 04 00 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 33 C5 89 45 F0 53 56 57 50 8D 45 F4 64 A3 00 00 00 00 A1 ?? ?? ?? ?? 8A 88 68 10 40 00"
+prologue = "55 8B EC 6A FF 68"
+
+# Additional verified unique S5A9 helper signatures (packet byte writer, visibility flag, 4-byte scene decoder).
+[signatures.net_write_bytes]
+hint_va = 0x03BDF2C0
+pattern = "55 8B EC 80 79 08 00 75 09 B8 54 00 00 80 5D C2 08 00 8B 55 08 85 D2 75 09 B8 08 00 00 80"
+prologue = "55 8B EC 80 79 08 00"
+
+[signatures.is_visible_byte]
+hint_va = 0x00A05490
+pattern = "8A 41 60 C3"
+prologue = "8A 41 60 C3"
+
+[signatures.scene_decode_4b]
+hint_va = 0x03C79D10
+pattern = "55 8B EC 8B 45 08 0F B6 08 0F B6 91 ?? ?? ?? ?? 81 E2 FF 00 00 80 79 08 4A 81 CA 00 FF FF FF 42 8B 4D 0C 88 11 0F B6 50 01"
+prologue = "55 8B EC 8B 45 08 0F B6 08"
+
+# Statically verified S5A9 structural layout contract vs S5A3 (DNF 90).
+[extensions]
+window_entries_offset = 0x10C
+window_id_limit = 0x659
+scene_array_offset = 0xB4
+roster_row_stride = 0x4D0
+local_player_actor_offset = 0x6C
+active_actor = 0x0643A49C
+fallback_actor = 0x0643A498
+net_client_ptr = 0x0646CDD4
+gate_4b0_vtable = 0x05941D14
+window_class_prefix = "Dungeon & Fighter 95"

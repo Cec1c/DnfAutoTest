@@ -1,6 +1,6 @@
 ---
 name: dnf-autotest
-description: 使用 DnfAutoTest (dat) 在 Windows 上以零桌面干扰方式执行 DNF 90 (S5A3) / 95 (S5A9 Preview) 本地自动化测试、Mock 鉴权验证、MCP 工具调用与 RED→GREEN 双源复现。
+description: 使用 DnfAutoTest (dat) 在 Windows 上以零桌面干扰方式执行 DNF 90 (S5A3) / 95 (S5A9 M1-A Headless-Ready) 本地自动化测试、Mock 鉴权验证、MCP 工具调用与 RED→GREEN 双源复现。
 ---
 
 # DnfAutoTest (`dat`) Agent 操作指南
@@ -32,7 +32,7 @@ if ($LASTEXITCODE) { throw "版本矩阵查询失败" }
 if ($LASTEXITCODE) { throw "卫生守卫或离线单测失败" }
 ```
 
-- `dat doctor --json`：结构化返回 Python、Framework、Profile（`s5a3` ready / `s5a9` preview）、回环策略、`release-guard` 与 Rust 工具链状态。
+- `dat doctor --json`：结构化返回 Python、Framework、Profile（`s5a3` ready / `s5a9` headless-ready）、`s5a9_harness`、回环策略、`release-guard` 与 Rust 工具链状态。
 - `dat verify --with-rust`：在已安装 Rust 时追加运行 Rust 工作区测试与 `sigscan`/`release-guard` 断言。
 - `dat run --mock`：一键执行零客户端的命名管道鉴权、断线恢复与多实例隔离冒烟（`scripts/mock_smoke.bat`）。
 - `dat mcp`：自动附带 `--skill-dir skills/dnf-autotest` 启动 `game-automation-mcp`（stdio）。
@@ -73,7 +73,7 @@ if ($LASTEXITCODE) { throw "x86 驱动构建失败" }
 - **离屏截屏边界**：`s5a3.capture_frame`（`PrintWindow`）在离屏硬件 D3D9 表面可能偶发黑帧，仅作辅助留痕，不得替代结构化与 DB 主证；
 - **收尾清场**：关闭启动器 stdin（EOF）即触发管道关闭与 `WM_CLOSE` 优雅退出；完成后核查测试客户端 PID、命名管道与临时测试服进程/容器均为 **0 残留**。
 
-> **S5A9（DNF 95）说明**：当前处于 `preview` 状态（见 `profiles/dnf95/README.md`）。未配置本地标定 Profile 时，Framework 版本工厂会明确返回 `UNSUPPORTED_CAPABILITY` 提示，不盲猜内存偏移。
+> **S5A9（DNF 95）说明**：当前处于 **`headless-ready`（M1-A）** 状态（见 `profiles/dnf95/README.md`）。20/20 `.text` 唯一 AOB 基线、`framework` `s5a9` 版本工厂（`6.3.7.24-x86`）、`test-launcher --driver s5a9`（支持原生 `127.0.0.1` 参数）及 `repro-kit/sandbox_sdk/s5a9_harness.py`（`ServerS5A9` 隔离 SQLite 回环生命周期 + `ready.json` + `/api/admin/v1/*` + `--packet-http-port` + `stop.request`）已就绪；M1-B 实机静默驱动 `driver-s5a9` 正在推进中。
 
 ## 5. 已有授权的本地 Runtime（CLI / MCP）
 

@@ -24,6 +24,7 @@ use windows_sys::Win32::{
 use zeroize::Zeroizing;
 
 pub struct ClientLaunchArgs {
+    pub driver: String,
     pub host: String,
     pub client_exe: PathBuf,
     pub client_args: Vec<String>,
@@ -32,11 +33,35 @@ pub struct ClientLaunchArgs {
     pub timeout_ms: u64,
 }
 
+fn validate_driver(raw: &str) -> io::Result<String> {
+    match raw {
+        "s5a3" | "s5a9" => Ok(raw.to_owned()),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Unsupported --driver '{raw}' (expected 's5a3' or 's5a9')"),
+        )),
+    }
+}
+
+pub(crate) fn pipe_endpoint_for(driver: &str, nonce_hex: &str) -> String {
+    format!(r"\\.\pipe\dnf-autotest-{driver}-{nonce_hex}")
+}
+
 fn arg_targets_only_loopback(arg: &str) -> bool {
     // Reject any '?' delimited client launch string whose host segment is non-loopback.
-    let parts: Vec<&str> = arg.split('?').collect();
-    if parts.len() >= 3 && !loopback(parts[1]) {
-        return false;
+    if let Some((_, tail)) = arg.split_once('?') {
+        if !tail.split_once('?').is_some_and(|(host, _)| loopback(host)) {
+            return false;
+        }
+    } else {
+        let (flag, value) = arg.split_once('=').unwrap_or(("", arg));
+        let endpoint = flag.eq_ignore_ascii_case("--server") || flag.eq_ignore_ascii_case("--host");
+        if endpoint || (flag.is_empty() && value.contains(['.', ':'])) {
+            return loopback(value)
+                || value.split_once(':').is_some_and(|(host, port)| {
+                    loopback(host) && port.parse::<u16>().is_ok()
+                });
+        }
     }
     // Also reject any raw IPv4 literal other than 127.0.0.1 in launch arguments.
     for token in arg.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
@@ -51,6 +76,7 @@ fn arg_targets_only_loopback(arg: &str) -> bool {
 }
 
 pub fn parse_client_args(args: &[String]) -> io::Result<ClientLaunchArgs> {
+    let mut driver = "s5a3".to_owned();
     let mut host = None;
     let mut client_exe = None;
     let mut client_args = Vec::new();
@@ -64,6 +90,7 @@ pub fn parse_client_args(args: &[String]) -> io::Result<ClientLaunchArgs> {
             io::Error::new(io::ErrorKind::InvalidInput, format!("Missing value for {flag}"))
         })?;
         match flag {
+            "--driver" => driver = validate_driver(next)?,
             "--host" => host = Some(next.clone()),
             "--client-exe" => client_exe = Some(PathBuf::from(next)),
             "--client-arg" => {
@@ -101,6 +128,7 @@ pub fn parse_client_args(args: &[String]) -> io::Result<ClientLaunchArgs> {
     let client_exe = client_exe
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Missing --client-exe"))?;
     Ok(ClientLaunchArgs {
+        driver,
         host,
         client_exe,
         client_args,
@@ -189,7 +217,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
     }
 
     let token_hex = read_token_hex(&mut io::stdin().lock())?;
-    let endpoint = format!(r"\\.\pipe\dnf-autotest-s5a3-{}", random_hex::<16>()?);
+    let endpoint = pipe_endpoint_for(&cfg.driver, &random_hex::<16>()?);
     let frame = Zeroizing::new(format!(
         "{{\"endpoint\":\"{}\",\"token\":\"{}\"}}\n",
         endpoint.replace('\\', "\\\\"),
@@ -218,6 +246,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
 
     let mut extra_env = vec![
         ("DNF_AUTOTEST_ENABLE".to_owned(), "1".to_owned()),
+        ("DNF_AUTOTEST_DRIVER".to_owned(), cfg.driver.clone()),
         ("DNF_AUTOTEST_HOST_MODE".to_owned(), "loopback_only".to_owned()),
         (
             "DNF_AUTOTEST_CTRL_HANDLE".to_owned(),
@@ -280,6 +309,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
 
     let meta = json!({
         "mode": "client",
+        "driver": cfg.driver,
         "pipe": endpoint,
         "pid": launch.pid(),
         "arch": "x86",
@@ -337,6 +367,15 @@ mod tests {
         assert!(!arg_targets_only_loopback("99?remote.invalid?7001?0?abc"));
         assert!(arg_targets_only_loopback("99?127.0.0.1?7001?0?abc"));
         assert!(arg_targets_only_loopback("99?localhost?7001?0?abc"));
+        assert!(arg_targets_only_loopback("--server=localhost"));
+        assert!(!arg_targets_only_loopback("99?remote.invalid"));
+        assert!(!arg_targets_only_loopback("--server=remote.invalid"));
+        assert!(!arg_targets_only_loopback("--host=2001:db8::1"));
+        assert!(!arg_targets_only_loopback("remote.invalid"));
+        assert!(arg_targets_only_loopback("127.0.0.1:7001"));
+        assert!(arg_targets_only_loopback("::1"));
+        assert!(!arg_targets_only_loopback("::1:80"));
+        assert!(arg_targets_only_loopback("--config=local.toml"));
 
         let bad_host = parse_client_args(&[
             "--launch-client".into(),
@@ -357,5 +396,71 @@ mod tests {
             format!("99?{remote_ip}?7001?0?abc"),
         ]);
         assert!(bad_arg.is_err());
+    }
+
+    #[test]
+    fn driver_flag_parameterizes_pipe_and_validates_s5a9_loopback_args() {
+        let default_cfg = parse_client_args(&[
+            "--launch-client".into(),
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--client-exe".into(),
+            "client.exe".into(),
+        ])
+        .unwrap();
+        assert_eq!(default_cfg.driver, "s5a3");
+        assert_eq!(
+            pipe_endpoint_for(&default_cfg.driver, "0123456789abcdef0123456789abcdef"),
+            r"\\.\pipe\dnf-autotest-s5a3-0123456789abcdef0123456789abcdef"
+        );
+
+        let s5a9_arg =
+            "99?127.0.0.1?23100?tester?e10adc3949ba59abbe56e057f20f883e?1?0?0?0?0?0?2?0?0?0?0";
+        let s5a9_cfg = parse_client_args(&[
+            "--launch-client".into(),
+            "--driver".into(),
+            "s5a9".into(),
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--client-exe".into(),
+            "ARAD.exe".into(),
+            "--client-arg".into(),
+            s5a9_arg.into(),
+        ])
+        .unwrap();
+        assert_eq!(s5a9_cfg.driver, "s5a9");
+        assert_eq!(s5a9_cfg.client_args, vec![s5a9_arg.to_owned()]);
+        assert_eq!(
+            pipe_endpoint_for(&s5a9_cfg.driver, "fedcba9876543210fedcba9876543210"),
+            r"\\.\pipe\dnf-autotest-s5a9-fedcba9876543210fedcba9876543210"
+        );
+
+        let remote_ip = ["198", "51", "100", "9"].join(".");
+        let bad_s5a9_arg = format!(
+            "99?{remote_ip}?23100?tester?e10adc3949ba59abbe56e057f20f883e?1?0?0?0?0?0?2?0?0?0?0"
+        );
+        assert!(parse_client_args(&[
+            "--launch-client".into(),
+            "--driver".into(),
+            "s5a9".into(),
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--client-exe".into(),
+            "ARAD.exe".into(),
+            "--client-arg".into(),
+            bad_s5a9_arg,
+        ])
+        .is_err());
+
+        assert!(parse_client_args(&[
+            "--launch-client".into(),
+            "--driver".into(),
+            "unknown".into(),
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--client-exe".into(),
+            "ARAD.exe".into(),
+        ])
+        .is_err());
     }
 }

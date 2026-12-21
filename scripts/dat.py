@@ -35,6 +35,7 @@ VERSION_MATRIX: tuple[dict[str, Any], ...] = (
         "game_label": "DNF 90 (Season 5 Act 3)",
         "server_repo": "Cec1c/ServerS5A3",
         "arch": "x86",
+        "client_build": "24.9.12.0-x86",
         "status": "ready",
         "driver_crate": "driver-s5a3",
         "profile_path": "profiles/dnf90/s5a3-base.example.toml",
@@ -47,10 +48,11 @@ VERSION_MATRIX: tuple[dict[str, Any], ...] = (
         "game_label": "DNF 95 (Season 5 Act 9)",
         "server_repo": "Cec1c/ServerS5A9",
         "arch": "x86",
-        "status": "preview",
-        "driver_crate": "planned (shared x86 core)",
+        "client_build": "6.3.7.24-x86",
+        "status": "headless-ready",
+        "driver_crate": "driver-s5a9 (M1-B in progress; test-launcher --driver s5a9 ready)",
         "profile_path": "profiles/dnf95/s5a9-base.example.toml",
-        "notes": "Preview adapter & profile template ready; pending 95-client AOB signature calibration.",
+        "notes": "M1-A headless-ready: 20/20 calibrated ARAD.exe .text AOBs, framework s5a9 adapter, test-launcher --driver s5a9, and ServerS5A9 loopback harness ready; M1-B live driver in progress.",
     },
     {
         "id": "s9a5",
@@ -59,6 +61,7 @@ VERSION_MATRIX: tuple[dict[str, Any], ...] = (
         "game_label": "DNF 110 (Upstream Season 9 Act 5)",
         "server_repo": "upstream",
         "arch": "x64",
+        "client_build": "50.7.14.0-x64",
         "status": "upstream-compat",
         "driver_crate": "driver-s9a5",
         "profile_path": None,
@@ -141,7 +144,7 @@ def collect_doctor(config_path: Path | None = None) -> dict[str, Any]:
         p = ROOT / rel
         add(key, "pass" if p.is_file() else "fail", rel if p.is_file() else f"missing {rel}")
 
-    # 4. Version profiles (S5A3 ready, S5A9 preview)
+    # 4. Version profiles (S5A3 ready, S5A9 M1-A headless-ready) & S5A9 headless harness
     for item in VERSION_MATRIX:
         prof = item["profile_path"]
         if not prof:
@@ -151,6 +154,12 @@ def collect_doctor(config_path: Path | None = None) -> dict[str, Any]:
             add(f"profile_{item['id']}", "pass", f"{prof} ({item['status']})")
         else:
             add(f"profile_{item['id']}", "fail", f"missing {prof}")
+
+    s5a9_harness_file = ROOT / "repro-kit" / "sandbox_sdk" / "s5a9_harness.py"
+    if s5a9_harness_file.is_file():
+        add("s5a9_harness", "pass", "repro-kit/sandbox_sdk/s5a9_harness.py (ServerS5A9 loopback headless harness)")
+    else:
+        add("s5a9_harness", "fail", "missing repro-kit/sandbox_sdk/s5a9_harness.py")
 
     # 5. Sandbox loopback & quiet policy + Named Pipe security baseline
     local_cfg = ROOT / "config" / "sandbox.local.toml"
@@ -423,6 +432,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 2
 
     launcher_cmd = [str(launcher) if launcher else "<test-launcher>", "--launch-client", "--host", args.host]
+    if args.driver:
+        launcher_cmd.extend(["--driver", args.driver])
     if args.client_exe:
         launcher_cmd.extend(["--client-exe", str(args.client_exe)])
     if args.profile:
@@ -439,9 +450,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         payload = {
             "ok": True,
             "dry_run": True,
+            "driver": args.driver,
             "host": args.host,
             "token_source": "ephemeral-256bit-stdin",
-            "command": launcher_cmd,
+            # Native client arguments can contain account names and login digests.
+            "command": [
+                "<redacted>" if i and launcher_cmd[i - 1] == "--client-arg" else arg
+                for i, arg in enumerate(launcher_cmd)
+            ],
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
@@ -497,6 +513,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--mock", action="store_true", help="Run the zero-client authenticated mock smoke suite")
     p_run.add_argument("--dry-run", action="store_true", help="Validate loopback policy and print sanitized launch plan")
     p_run.add_argument("--launcher", type=Path, default=None, help="Path to test-launcher executable")
+    p_run.add_argument("--driver", choices=("s5a3", "s5a9"), default="s5a3", help="Target driver profile (default: s5a3)")
     p_run.add_argument("--host", default="127.0.0.1", help="Loopback host (default: 127.0.0.1)")
     p_run.add_argument("--client-exe", type=Path, default=None, help="Isolated test client executable")
     p_run.add_argument("--profile", type=Path, default=None, help="Offset/AOB signature profile TOML")

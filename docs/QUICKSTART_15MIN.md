@@ -11,7 +11,7 @@
 .\dat.cmd verify
 ```
 
-脚本创建 `.venv` 并安装 Framework、测试依赖及 `dat` 命令。`dat doctor --json`（与兼容入口 `scripts/doctor.py`）检查解释器、Framework、版本 Profile（`s5a3` Ready / `s5a9` Preview）、`release-guard` 状态、Agent 文档和沙盒回环策略。未传入 `--config` 时优先读取 `config/sandbox.local.toml`，找不到时使用 `config/sandbox.example.toml`。配置里的安全选项只接受回环主机（`localhost`、`127.0.0.1` 或 `::1`）和端口，未识别选项会直接拒绝。体检离线进行，不建立任何游戏连接。
+脚本创建 `.venv` 并安装 Framework、测试依赖及 `dat` 命令。`dat doctor --json`（与兼容入口 `scripts/doctor.py`）检查解释器、Framework、版本 Profile（`s5a3` Ready / `s5a9` M1-A Headless-Ready）、`release-guard` 状态、Agent 文档和沙盒回环策略。未传入 `--config` 时优先读取 `config/sandbox.local.toml`，找不到时使用 `config/sandbox.example.toml`。配置里的安全选项只接受回环主机（`localhost`、`127.0.0.1` 或 `::1`）和端口，未识别选项会直接拒绝。体检离线进行，不建立任何游戏连接。
 
 ## 运行 Mock 与 MCP
 

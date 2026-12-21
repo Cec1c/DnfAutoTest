@@ -11,12 +11,12 @@ use windows_sys::Win32::{
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            CallNextHookEx, EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindow,
-            GetWindowThreadProcessId, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx,
-            CBTACTIVATESTRUCT, CBT_CREATEWNDW, GW_OWNER, HCBT_ACTIVATE, HCBT_CREATEWND,
-            SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_NOZORDER, WH_CBT, WINDOWPOS, WM_NCDESTROY, WM_WINDOWPOSCHANGING, WS_CHILD,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            CallNextHookEx, EnumWindows, GetClassNameW, GetForegroundWindow, GetSystemMetrics,
+            GetWindow, GetWindowThreadProcessId, SetWindowPos, SetWindowsHookExW,
+            UnhookWindowsHookEx, CBTACTIVATESTRUCT, CBT_CREATEWNDW, GW_OWNER, HCBT_ACTIVATE,
+            HCBT_CREATEWND, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, WH_CBT, WINDOWPOS, WM_NCDESTROY, WM_WINDOWPOSCHANGING,
+            WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         },
     },
 };
@@ -192,6 +192,50 @@ pub fn release() {
     }
 }
 
+// Win32 class names can use 256 UTF-16 units. Reserve the NUL and a truncation sentinel.
+pub const WINDOW_CLASS_BUFFER_LEN: usize = 256 + 2;
+
+/// Parameterized main-window class matcher supporting both exact class names (e.g. DNF 90)
+/// and isolated/multi-instance class prefixes/markers exceeding 32 UTF-16 code units (e.g. DNF 95).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClassMatcher<'a> {
+    Exact(&'a str),
+    PrefixOrMarker { prefix: &'a str, marker: &'a str },
+}
+
+/// Pure UTF-16 class-name comparison usable in unit tests and Win32 `GetClassNameW` buffers.
+pub fn class_name_matches(actual: &[u16], matcher: ClassMatcher<'_>) -> bool {
+    if actual.is_empty() {
+        return false;
+    }
+    match matcher {
+        ClassMatcher::Exact(expected) => actual.iter().copied().eq(expected.encode_utf16()),
+        ClassMatcher::PrefixOrMarker { prefix, marker } => {
+            let prefix_units: Vec<u16> = prefix.encode_utf16().collect();
+            if !prefix_units.is_empty() && actual.starts_with(&prefix_units) {
+                return true;
+            }
+            let marker_units: Vec<u16> = marker.encode_utf16().collect();
+            !marker_units.is_empty()
+                && actual
+                    .windows(marker_units.len())
+                    .any(|win| win == marker_units.as_slice())
+        }
+    }
+}
+
+/// Match only a complete Win32 class name.
+pub unsafe fn matches_window_class(window: HWND, matcher: ClassMatcher<'_>) -> bool {
+    if window.is_null() {
+        return false;
+    }
+    let mut class = [0u16; WINDOW_CLASS_BUFFER_LEN];
+    let length = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
+    length > 0
+        && (length as usize) < class.len() - 1
+        && class_name_matches(&class[..length as usize], matcher)
+}
+
 pub fn blocked() -> u32 {
     BLOCKED.load(Ordering::Relaxed)
 }
@@ -267,5 +311,42 @@ mod tests {
         }
         release();
         assert!(keeps_position);
+    }
+
+    #[test]
+    fn window_class_matcher_supports_exact_and_long_isolated_classes() {
+        let to_utf16 = |s: &str| -> Vec<u16> { s.encode_utf16().collect() };
+
+        // Exact matching preserves default 90 behavior.
+        let exact = ClassMatcher::Exact("地下城与勇士");
+        assert!(class_name_matches(&to_utf16("地下城与勇士"), exact));
+        assert!(!class_name_matches(&to_utf16("地下城与勇士_extra"), exact));
+        assert!(!class_name_matches(&[], exact));
+
+        // Prefix/marker matching supports DNF 95 single- and multi-instance isolated class names (> 32 UTF-16 chars).
+        let isolated = ClassMatcher::PrefixOrMarker {
+            prefix: "Dungeon & Fighter 95",
+            marker: "_D95_",
+        };
+        assert!(class_name_matches(&to_utf16("Dungeon & Fighter 95"), isolated));
+        let multi = "Dungeon & Fighter 95_D95_1234567890";
+        assert!(multi.encode_utf16().count() > 32);
+        assert!(multi.encode_utf16().count() < WINDOW_CLASS_BUFFER_LEN);
+        assert!(class_name_matches(&to_utf16(multi), isolated));
+        assert!(class_name_matches(&to_utf16("CustomApp_D95_42"), isolated));
+        assert!(!class_name_matches(&to_utf16("STATIC"), isolated));
+
+        // A marker near the Win32 class-name limit must not be truncated.
+        let long = to_utf16(&format!("{}_D95_1", "x".repeat(249)));
+        assert!(long.len() + 1 < WINDOW_CLASS_BUFFER_LEN);
+        assert!(class_name_matches(&long, isolated));
+
+        // Verify live Win32 GetClassNameW integration.
+        let hwnd = create_test_window();
+        assert!(!hwnd.is_null());
+        assert!(unsafe { matches_window_class(hwnd, ClassMatcher::Exact("Static")) }
+            || unsafe { matches_window_class(hwnd, ClassMatcher::Exact("STATIC")) });
+        assert!(!unsafe { matches_window_class(hwnd, isolated) });
+        unsafe { DestroyWindow(hwnd) };
     }
 }

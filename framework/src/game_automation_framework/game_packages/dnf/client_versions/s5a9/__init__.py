@@ -1,30 +1,21 @@
-"""Preview adapter metadata and safe guardrails for S5A9 (DNF 95)."""
+"""Read-only bindings and M1-A headless-ready contract for S5A9 (DNF 95 x86)."""
 
 from game_automation_framework.contracts import ApiFault
 from game_automation_framework.ports import ClientVersion, DriverRead
 
-ADAPTER_STATUS = "preview"
+ADAPTER_STATUS = "headless-ready"
+CLIENT_BUILD = "6.3.7.24-x86"
 GAME_VERSION = "S5A9"
 DEFAULT_PROFILE = "profiles/dnf95/s5a9-base.example.toml"
+ACTION_EXTENSIONS = frozenset({"s5a9.craft_recipe_slot"})
 
 
 def create(config, info):
-    if info.get("driver") != "s5a9" or config.get("game_version", GAME_VERSION) != GAME_VERSION:
-        raise ApiFault("VERSION_MISMATCH", "Unexpected S5A9 driver identity or game version")
-    profile_path = config.get("profile_path") or config.get("offset_profile")
+    if (info.get("driver") != "s5a9" or info.get("build") != CLIENT_BUILD
+            or config.get("game_version", GAME_VERSION) != GAME_VERSION):
+        raise ApiFault("VERSION_MISMATCH", "Unexpected S5A9 driver identity or build")
     capabilities = set(info.get("capabilities", ()))
     capabilities.intersection_update(info.get("session_capabilities", capabilities))
-    if not profile_path and not capabilities:
-        raise ApiFault(
-            "UNSUPPORTED_CAPABILITY",
-            "S5A9 (DNF 95) adapter is in preview; configure a calibrated local profile "
-            "(see profiles/dnf95/README.md) or target s5a3 (DNF 90)",
-            {
-                "driver": "s5a9",
-                "status": ADAPTER_STATUS,
-                "profile_hint": DEFAULT_PROFILE,
-            },
-        )
     fields = set()
     if "state.client_window.ready" in capabilities:
         fields.update((
@@ -36,6 +27,7 @@ def create(config, info):
             "/details/client_window/visibleOnScreenCount",
             "/details/audio",
             "/details/runtime",
+            "/details/startup_activations_blocked",
         ))
     for capability, path in (
         ("state.native_scene", "/scene"),
@@ -46,7 +38,10 @@ def create(config, info):
             fields.add(path)
     fields = frozenset(fields)
     available = {ext.get("name") for ext in info.get("extensions", ()) if isinstance(ext, dict)}
-    reads = {}
+    reads = {
+        name: DriverRead("extension", f"s5a9.{name}", allowed_args=frozenset())
+        for name in ("inventory_state", "character_roster") if f"s5a9.{name}" in available
+    }
     if "s5a9.inventory_slots" in available:
         reads["inventory_slots"] = DriverRead(
             "extension", "s5a9.inventory_slots", allowed_args=frozenset({"list", "slots"})
