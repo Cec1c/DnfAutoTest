@@ -29,7 +29,7 @@
 1. **Option 1 显式测试插件宿主（零远程注入）**：完全不使用 `CreateRemoteThread`、`WriteProcessMemory`、`VirtualAllocEx`、`QueueUserAPC`、`CREATE_SUSPENDED` 或系统 DLL 劫持；不修改原版客户端 EXE，仅通过隔离测试目录内的第一方显式测试宿主与受控 `test-launcher` 配合最小句柄白名单启动。
 2. **Option B+ 全虚拟化静默运行（零抢鼠标、零抢焦点）**：在客户端首帧之前完成屏外停放与 WASAPI 静音，并在进程内拦截光标移动/限域/捕获/焦点激活/弹窗/SPI 参数与 D3D9 强制窗口化，做到本地跑实机回归时完全不干扰前台桌面操作。
 3. **Owner-Only DACL 命名管道 + 256-bit 会话令牌**：每轮测试由父进程生成一次性随机 256-bit 令牌经非终端 stdin 匿名管道传入，服务端创建仅限当前用户访问的随机命名管道并拒绝远程与越权会话，关闭 stdin（EOF）即优雅退出并清理端点。
-4. **AOB 特征码扫描与多版本适配**：内置离线/运行时 `sigscan` 仅扫描原始核心代码节，不再锁死 `SizeOfImage` 以兼容客户端热补丁扩节；已为 **S5A3（DNF 90）** 落地 9 项核心 UI 签名 + 8 项白盒背包/原生发包签名（`s5a3.inventory_slots`、`s5a3.craft_recipe_slot`、`s5a3.capture_frame`），并为 **S5A9（DNF 95）** 完成 M1-A Headless 适配（20/20 `.text` 唯一 AOB 基线、Framework `s5a9` 适配器、`test-launcher --driver s5a9` 与 `ServerS5A9` 隔离回环 Harness）。
+4. **AOB 特征码扫描与多版本适配**：内置离线/运行时 `sigscan` 仅扫描原始核心代码节，不再锁死 `SizeOfImage` 以兼容客户端热补丁扩节；已为 **S5A3（DNF 90）** 落地 9 项核心 UI 签名 + 8 项白盒背包/原生发包签名 + 25 项可选玩法/D3D9 截帧探针（`s5a3.inventory_slots`、`s5a3.craft_recipe_slot`、`s5a3.character_state`/`skill_state`/`quest_state`、`s5a3.change_channel`/`send_packet`/`use_skill` 与主窗口 D3D9 后缓冲 `s5a3.capture_frame`），并为 **S5A9（DNF 95）** 完成 M1-A Headless 适配（20/20 `.text` 唯一 AOB 基线、Framework `s5a9` 适配器、`test-launcher --driver s5a9` 与 `ServerS5A9` 隔离回环 Harness）。
 5. **Agent-First 统一入口（`dat` CLI + MCP + Skill + `AGENTS.md`）**：AI Agent 拉取仓库后通过 `dat doctor --json`、`dat versions --json`、`dat verify`、`dat mcp` 即可完成体检、验证与接入，配合声明式复现剧本输出客户端白盒 + 服务端 DB 双源 RED → GREEN 证据。
 
 ## 30 秒快速上手
@@ -83,6 +83,7 @@
 | `dat mcp [--endpoint-file PATH]` | 以仓库默认 Skill 启动 `game-automation-mcp`（stdio） |
 | `dat run --mock` | 运行零客户端的命名管道鉴权与多实例隔离冒烟（`scripts/mock_smoke.bat`） |
 | `dat run --dry-run --host 127.0.0.1 ...` | 校验回环策略并打印不含令牌的脱敏启动计划（去掉 `--dry-run` 时自动通过匿名 stdin 注入一次性 256-bit 令牌启动 `test-launcher`） |
+| `dat repro <spec.yaml> --sandbox-config PATH [--check \| --provider mod:Cls --output DIR]` | 校验或运行隔离本地多实例 YAML 复现剧本，串联客户端静默白盒/D3D9 截帧与外部 `SandboxProvider` 服务端真值并输出 `report.md` / `result.json` |
 
 ## 仓库目录结构
 
@@ -102,6 +103,7 @@ DnfAutoTest/
 │   ├── mock_smoke.bat               # 本地 Mock 与鉴权管道冒烟
 │   └── host_smoke.ps1               # x64 / x86 独立非游戏宿主联测
 ├── repro-kit/
+│   ├── runner/                      # 隔离本地多实例 YAML 复现编排器（`dat repro`）
 │   ├── sandbox_sdk/                 # SandboxProvider 协议与强制回环安全锁
 │   └── specs/examples/              # 声明式复现剧本模板（含 90 装备升级图双源回归示例）
 ├── driver/                          # Rust 白盒驱动与测试宿主工作区（源自 game-client-driver）

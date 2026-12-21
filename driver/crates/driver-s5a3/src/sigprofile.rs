@@ -2,15 +2,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sigscan::{match_at_rva, parse_pattern, scan_rva, Arch, Image, RvaMatch};
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::Read,
-    path::Path,
-    sync::OnceLock,
-};
+use std::{collections::BTreeMap, fs, io::Read, path::Path, sync::OnceLock};
 
-const DEFAULT_PROFILE_TOML: &str = include_str!("../../../../profiles/dnf90/s5a3-base.example.toml");
+const DEFAULT_PROFILE_TOML: &str =
+    include_str!("../../../../profiles/dnf90/s5a3-base.example.toml");
 const REQUIRED_SIGNATURES: [&str; 9] = [
     "open_window",
     "close_window",
@@ -32,6 +27,98 @@ const WHITEBOX_SIGNATURES: [&str; 8] = [
     "net_write_u32",
     "net_flush",
 ];
+
+const GAMEPLAY: [&str; 25] = [
+    "swordman_proc_skill",
+    "channel_change_mgr",
+    "request_change_channel",
+    "channel_find_by_no",
+    "char_vt_d18",
+    "char_get_skill_mgr",
+    "skill_mgr_get_slot_by_id",
+    "skill_mgr_find_quick_slot",
+    "char_use_skill_job_base",
+    "get_effective_scene",
+    "set_draw_loading_mode",
+    "is_pvp_channel_type",
+    "pvp_is_in_match",
+    "get_my_char",
+    "char_get_state",
+    "get_remain_cooltime",
+    "char_get_skill_obj",
+    "skill_get_level",
+    "is_quest_cleared",
+    "has_active_quest",
+    "char_use_skill",
+    "ird_char_use_skill",
+    "d3d9_present_frame",
+    "d3d9_create_device",
+    "quest_mgr_store",
+];
+
+fn operands(name: &str) -> &'static [(usize, &'static str)] {
+    match name {
+        "channel_find_by_no" => &[(14, "channel_list")],
+        "get_effective_scene" => &[(11, "scene_override")],
+        "set_draw_loading_mode" => &[(114, "draw_loading_cb")],
+        "get_my_char" => &[(1, "my_char_active"), (10, "my_char_base")],
+        "quest_mgr_store" => &[(26, "quest_manager")],
+        "d3d9_create_device" => &[
+            (9, "d3d9_device"),
+            (14, "d3d9_present_params"),
+            (23, "d3d9_hwnd"),
+        ],
+        "d3d9_present_frame" => &[(53, "d3d9_present_skip")],
+        _ => &[],
+    }
+}
+
+// Require unique code, verified prologues and matching global operands even when
+// the preferred RVA matches. A bad optional group must not disable the roster.
+fn gameplay(
+    profile: &ProfileFile,
+    image: &Image<'_>,
+    sections: &[&str],
+) -> BTreeMap<&'static str, ResolvedSignature> {
+    GAMEPLAY
+        .into_iter()
+        .filter_map(|name| {
+            let rule = profile.signatures.get(name)?;
+            let pattern = parse_pattern(&rule.pattern).ok()?;
+            let prologue = parse_prologue(&rule.prologue)?;
+            let RvaMatch::Unique(rva) = scan_rva(image, sections, &pattern) else {
+                return None;
+            };
+            if prologue.is_empty()
+                || prologue.len() > 64
+                || !match_at_rva(
+                    image,
+                    rva,
+                    &prologue.iter().copied().map(Some).collect::<Vec<_>>(),
+                )
+            {
+                return None;
+            }
+            for &(at, key) in operands(name) {
+                let va = u32::try_from(*profile.globals.extra.get(key)?).ok()?;
+                if !match_at_rva(
+                    image,
+                    rva.checked_add(at as u32)?,
+                    &va.to_le_bytes().map(Some),
+                ) {
+                    return None;
+                }
+            }
+            Some((
+                name,
+                ResolvedSignature {
+                    rva: rva as usize,
+                    prologue,
+                },
+            ))
+        })
+        .collect()
+}
 
 #[derive(Deserialize)]
 struct ProfileFile {
@@ -60,6 +147,8 @@ struct ProfileMeta {
 
 #[derive(Deserialize)]
 struct ProfileGlobals {
+    #[serde(flatten)]
+    extra: BTreeMap<String, u64>,
     window_manager: u64,
     scene_manager: u64,
     scene_byte_table: u64,
@@ -68,6 +157,8 @@ struct ProfileGlobals {
 
 #[derive(Deserialize)]
 struct ProfileVtables {
+    #[serde(flatten)]
+    extra: BTreeMap<String, u64>,
     inventory: u64,
     character_select: u64,
     town: u64,
@@ -126,6 +217,10 @@ pub(crate) struct S5a3Offsets {
     pub entry_restriction: ResolvedSignature,
     pub inv_push_221: ResolvedSignature,
     pub whitebox: Option<WhiteboxOffsets>,
+    pub core_code: Vec<std::ops::Range<usize>>,
+    pub gameplay: BTreeMap<&'static str, ResolvedSignature>,
+    pub globals: BTreeMap<String, usize>,
+    pub vtables: BTreeMap<String, usize>,
 }
 
 #[cfg_attr(not(all(windows, target_arch = "x86")), allow(dead_code))]
@@ -159,6 +254,9 @@ impl ResolutionReport {
             "totalSignatures": self.total_signatures,
             "whiteboxSignatures": self.matched_whitebox,
             "whiteboxTotal": self.total_whitebox,
+            "gameplaySignatures": self.offsets.as_ref().map_or(0, |o| o.gameplay.len()),
+            "gameplayTotal": GAMEPLAY.len(),
+            "gameplayMissing": GAMEPLAY.iter().filter(|name| !self.offsets.as_ref().is_some_and(|o| o.gameplay.contains_key(**name))).collect::<Vec<_>>(),
             "whiteboxReady": self.offsets.as_ref().is_some_and(|o| o.whitebox.is_some()),
             "degradedReasons": self.degraded_reasons,
         })
@@ -206,11 +304,7 @@ pub(crate) fn resolve_from_bytes(
     let profile: ProfileFile = match toml::from_str(raw_toml) {
         Ok(parsed) => parsed,
         Err(_) => {
-            return degraded(
-                "invalid",
-                Some(digest),
-                vec!["profile:invalid_toml".into()],
-            );
+            return degraded("invalid", Some(digest), vec!["profile:invalid_toml".into()]);
         }
     };
     if profile.meta.arch != Arch::X86 || profile.meta.scan_sections.is_empty() {
@@ -221,7 +315,11 @@ pub(crate) fn resolve_from_bytes(
         );
     }
     let Some(image) = Image::parse(exe_bytes) else {
-        return degraded(profile.meta.id, Some(digest), vec!["pe:invalid_image".into()]);
+        return degraded(
+            profile.meta.id,
+            Some(digest),
+            vec!["pe:invalid_image".into()],
+        );
     };
     if image.arch != Arch::X86 {
         return degraded(
@@ -231,7 +329,12 @@ pub(crate) fn resolve_from_bytes(
         );
     }
     let base = profile.meta.preferred_image_base;
-    let section_refs: Vec<&str> = profile.meta.scan_sections.iter().map(String::as_str).collect();
+    let section_refs: Vec<&str> = profile
+        .meta
+        .scan_sections
+        .iter()
+        .map(String::as_str)
+        .collect();
     let mut resolved = BTreeMap::new();
     let mut reasons = Vec::new();
     let mut used_sigscan = false;
@@ -373,6 +476,28 @@ pub(crate) fn resolve_from_bytes(
             entry_restriction: resolved.remove("entry_restriction")?,
             inv_push_221: resolved.remove("inv_push_221")?,
             whitebox,
+            core_code: image
+                .sections()
+                .iter()
+                .filter(|sec| sec.name == ".tp3")
+                .filter_map(|sec| {
+                    let start = sec.virtual_address as usize;
+                    Some(start..start.checked_add(sec.data.len())?)
+                })
+                .collect(),
+            gameplay: gameplay(&profile, &image, &section_refs),
+            globals: profile
+                .globals
+                .extra
+                .iter()
+                .filter_map(|(k, &v)| Some((k.clone(), to_rva(v, base)?)))
+                .collect(),
+            vtables: profile
+                .vtables
+                .extra
+                .iter()
+                .filter_map(|(k, &v)| Some((k.clone(), to_rva(v, base)?)))
+                .collect(),
         })
     })();
 
@@ -457,7 +582,7 @@ mod tests {
         let opt = pe + 24;
         let table = opt + 224;
         let sec_count = if extra_trailing_section { 3 } else { 2 };
-        let core_raw = 0x2000usize;
+        let core_raw = 0x4000usize;
         let total_file = 0x1000 + core_raw + 0x1000 * (sec_count - 1);
         let mut data = vec![0u8; total_file];
         data[..2].copy_from_slice(b"MZ");
@@ -480,14 +605,18 @@ mod tests {
         let mut cursor = 0x1000 + shift_bytes;
         for name in REQUIRED_SIGNATURES
             .into_iter()
-            .chain(WHITEBOX_SIGNATURES.into_iter())
+            .chain(WHITEBOX_SIGNATURES)
+            .chain(GAMEPLAY)
         {
             let spec = &profile.signatures[name];
             let pat = parse_pattern(&spec.pattern).unwrap();
             for (idx, byte) in pat.iter().enumerate() {
                 data[cursor + idx] = byte.unwrap_or(0x90);
             }
-            cursor += 0x40;
+            for &(at, key) in operands(name) {
+                put(&mut data, cursor + at, profile.globals.extra[key] as u32);
+            }
+            cursor += 0x80;
         }
 
         // Section 0: .tp3
@@ -520,7 +649,11 @@ mod tests {
     fn default_profile_resolves_via_sigscan_across_trailing_expansion() {
         let exe = build_synthetic_s5a3_exe(0x80, true);
         let report = resolve_from_bytes(&exe, None);
-        assert!(report.is_ready(), "unexpected reasons: {:?}", report.degraded_reasons);
+        assert!(
+            report.is_ready(),
+            "unexpected reasons: {:?}",
+            report.degraded_reasons
+        );
         assert_eq!(report.offset_source, "sigscan");
         assert_eq!(report.matched_signatures, REQUIRED_SIGNATURES.len());
         assert_eq!(report.matched_whitebox, WHITEBOX_SIGNATURES.len());
@@ -528,7 +661,40 @@ mod tests {
         let offsets = report.offsets.unwrap();
         assert!(offsets.whitebox.is_some());
         assert_eq!(offsets.open_window.rva, 0x1080);
-        assert_eq!(offsets.close_window.rva, 0x10c0);
+        assert_eq!(offsets.close_window.rva, 0x1100);
+        assert_eq!(offsets.gameplay.len(), GAMEPLAY.len());
+    }
+
+    #[test]
+    fn optional_operand_drift_and_duplicate_only_disable_affected_probes() {
+        let mut exe = build_synthetic_s5a3_exe(0, false);
+        let at = 0x1000
+            + (REQUIRED_SIGNATURES.len()
+                + WHITEBOX_SIGNATURES.len()
+                + GAMEPLAY
+                    .iter()
+                    .position(|&n| n == "get_effective_scene")
+                    .unwrap())
+                * 0x80;
+        exe[at + 11] ^= 1;
+        exe.copy_within(at + 128..at + 256, 0x4000);
+        let report = resolve_from_bytes(&exe, None);
+        assert!(report.is_ready());
+        let o = report.offsets.unwrap();
+        assert!(o.whitebox.is_some());
+        assert!(!o.gameplay.contains_key("get_effective_scene"));
+        assert!(!o.gameplay.contains_key("set_draw_loading_mode"));
+        assert_eq!(o.gameplay.len(), GAMEPLAY.len() - 2);
+    }
+
+    #[test]
+    #[ignore = "requires a local test client"]
+    fn check_local_profile() {
+        let exe = fs::read(std::env::var_os("DAT_LOCAL_TEST_EXE").unwrap()).unwrap();
+        let report = resolve_from_bytes(&exe, None);
+        println!("{}", report.as_json());
+        assert!(report.is_ready());
+        assert_eq!(report.offsets.unwrap().gameplay.len(), GAMEPLAY.len());
     }
 
     #[test]

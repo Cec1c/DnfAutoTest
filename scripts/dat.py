@@ -39,7 +39,7 @@ VERSION_MATRIX: tuple[dict[str, Any], ...] = (
         "status": "ready",
         "driver_crate": "driver-s5a3",
         "profile_path": "profiles/dnf90/s5a3-base.example.toml",
-        "notes": "Verified silent off-screen client launch, 9 core + 8 whitebox signatures, inventory_slots & op25 craft.",
+        "notes": "Silent test host with 9 core and 8 whitebox signatures. Optional gameplay bindings depend on runtime validation.",
     },
     {
         "id": "s5a9",
@@ -483,6 +483,18 @@ def cmd_run(args: argparse.Namespace) -> int:
         return proc.wait()
 
 
+def cmd_repro(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(ROOT / "framework" / "src"))
+    try:
+        from runner.engine import command
+        return command(args)
+    except ModuleNotFoundError as exc:
+        print("Repro dependency missing:", exc.name, file=sys.stderr)
+    except Exception as exc:
+        print("Invalid repro configuration or run failure:", type(exc).__name__, file=sys.stderr)
+    return 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dat",
@@ -522,6 +534,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("extra", nargs=argparse.REMAINDER, help="Extra arguments forwarded to test-launcher")
     p_run.set_defaults(func=cmd_run)
 
+    repro = sub.add_parser("repro", help="Run an isolated local YAML scenario")
+    repro.add_argument("spec", type=Path)
+    repro.add_argument("--sandbox-config", type=Path, required=True)
+    repro.add_argument("--provider", help="Trusted local module:Class supplied by the operator")
+    repro.add_argument("--output", type=Path)
+    repro.add_argument("--server", type=Path)
+    repro.add_argument("--pvf", type=Path)
+    repro.add_argument("--check", action="store_true", help="Validate only, without loading a provider")
+    repro.set_defaults(func=cmd_repro)
     return parser
 
 

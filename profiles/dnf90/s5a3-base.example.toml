@@ -14,12 +14,26 @@ preferred_image_base = 0x00400000
 scan_sections = [".tp3", ".text"]
 
 [globals]
+channel_list = 0x05678C98
+skill_manager = 0x056A36C4
+scene_override = 0x056A3088
+draw_loading_cb = 0x0581A308
+my_char_active = 0x057B6FB4
+my_char_base = 0x057B6FB0
+quest_manager = 0x056A37D0
+d3d9_device = 0x05846610
+d3d9_present_params = 0x058465D8
+d3d9_present_skip = 0x0581A4CA
+d3d9_hwnd = 0x0581A4F4
 window_manager = 0x056A3798
 scene_manager = 0x056A2250
 scene_byte_table = 0x04D422E8
 local_player_manager = 0x056A3758
 
 [vtables]
+channel_info = 0x048995EC
+main_game = 0x04D20784
+pvp = 0x04D211F4
 inventory = 0x049BD76C
 character_select = 0x04D2041C
 town = 0x04D21AFC
@@ -121,3 +135,129 @@ prologue = "E9"
 # keyboard_vtable = 0x0
 # inventory_slots_offset = 0x0
 # training_monster_list = 0x0
+
+# Optional gameplay and offscreen rendering probes. Never required by legacy profiles.
+[signatures.get_effective_scene]
+hint_va = 0x02526B50
+pattern = "55 8B EC 83 EC 08 56 8B F1 8B 0D ?? ?? ?? ?? 85 C9 74 1E 8B 01 8B 50 2C FF D2 83 F8 FF"
+prologue = "55 8B EC 83 EC 08 56 8B F1"
+
+[signatures.set_draw_loading_mode]
+hint_va = 0x02527EB0
+pattern = "55 8B EC 83 EC 08 56 57 8B F9 E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 8B F0 85 C9 74 1B"
+prologue = "55 8B EC 83 EC 08 56 57 8B F9"
+
+[signatures.is_pvp_channel_type]
+hint_va = 0x03A0EF80
+pattern = "55 8B EC 8B 45 08 83 F8 04 74 45 83 F8 05 74 40 83 F8 07 74 3B 83 F8 08 74 36"
+prologue = "55 8B EC 8B 45 08 83 F8 04"
+
+[signatures.pvp_is_in_match]
+hint_va = 0x036F4F40
+pattern = "56 8B F1 E8 ?? ?? ?? ?? 83 F8 02 74 64 8B CE E8 ?? ?? ?? ?? 83 F8 03 74 58"
+prologue = "56 8B F1 E8"
+
+[signatures.get_my_char]
+hint_va = 0x029610E0
+pattern = "A1 ?? ?? ?? ?? 85 C0 75 05 A1 ?? ?? ?? ?? C3 CC 55 8B EC 8B 45 08 89 81 FC 04 00 00"
+prologue = "A1"
+
+[signatures.char_get_state]
+hint_va = 0x0244B030
+pattern = "55 8B EC 51 81 C1 D8 32 00 00 8B D1 83 E2 0F 8D 41 04 83 FA"
+prologue = "55 8B EC 51 81 C1 D8 32 00 00"
+
+[signatures.get_remain_cooltime]
+hint_va = 0x0292C5B0
+pattern = "55 8B EC 83 EC 08 53 56 8B F1 8D 8E DC 0F 00 00 8B C1 83 E0 0F 57 8D 51 04 83 F8 0C 77 3E"
+prologue = "55 8B EC 83 EC 08 53 56 8B F1 8D 8E DC 0F 00 00"
+
+[signatures.char_get_skill_obj]
+hint_va = 0x02773700
+pattern = "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 51 53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 8B F1 8B 8E 88 40 00 00"
+prologue = "55 8B EC 6A FF 68"
+
+[signatures.skill_get_level]
+hint_va = 0x02930A20
+pattern = "55 8B EC 56 57 8B 7D 08 8B F1 83 FF 01 0F 87 CE 00 00 00 E8 ?? ?? ?? ?? 8B C8 E8"
+prologue = "55 8B EC 56 57 8B 7D 08 8B F1"
+
+[signatures.is_quest_cleared]
+hint_va = 0x01CA8890
+pattern = "55 8B EC 83 EC 18 56 57 8D B1 C4 00 00 00 8D 45 F4 50 8B CE E8 ?? ?? ?? ?? 8D 4D 08 51 8D 55 E8 52 8B CE 8B F8 E8 ?? ?? ?? ?? 8B 08 85 C9 74 23 8B 09 85 C9 74 1D 8B 17 85 D2 74 02 8B 12 3B CA 75 11 8B 40 08 3B 47 08 5F 0F 95 C0 5E 8B E5 5D C2 04 00 E8 ?? ?? ?? ?? CC CC CC CC CC CC CC CC 55 8B EC 8B 45 0C 83 EC 1C 53 8B D9"
+prologue = "55 8B EC 83 EC 18 56 57 8D B1 C4 00 00 00"
+
+[signatures.has_active_quest]
+hint_va = 0x01C95180
+pattern = "55 8B EC 56 57 8B 79 08 8B 49 0C 2B CF B8 AB AA AA 2A F7 E9 D1 FA 8B C2 C1 E8 1F 33 F6 03 C2 74 15 8B 4D 08 3B F0 73 16 8B 17 39 0A 74 15 46 83 C7 0C"
+prologue = "55 8B EC 56 57 8B 79 08 8B 49 0C"
+
+[signatures.char_use_skill]
+hint_va = 0x0275DBE0
+pattern = "55 8B EC 56 57 8B F1 E8 ?? ?? ?? ?? 84 C0 74 46 8B 06 8B 50 44 8B CE FF D2 84 C0 74 39 83 BE A8 6C 00 00 00"
+prologue = "55 8B EC 56 57 8B F1"
+
+[signatures.ird_char_use_skill]
+hint_va = 0x027E2DD0
+pattern = "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC A4 04 00 00 A1 ?? ?? ?? ?? 33 C5 89 45 F0 53 56 57 50 8D 45 F4 64 A3 00 00 00 00 8B 45 08 8B F1 89 85 C4 FB FF FF E8 ?? ?? ?? ?? 84 C0 74 66 83 BE D8 01 00 00 03"
+prologue = "55 8B EC 6A FF 68"
+
+[signatures.d3d9_present_frame]
+hint_va = 0x03815930
+pattern = "55 8B EC 83 EC 28 A1 ?? ?? ?? ?? 33 C5 89 45 FC 80 79 04 00 53 8B 5D 08 89 4D D8 75 16 B8 01 00 00 80"
+prologue = "55 8B EC 83 EC 28 A1"
+
+[signatures.d3d9_create_device]
+hint_va = 0x038149E9
+pattern = "8B 0D ?? ?? ?? ?? 8B 11 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 83 C8 04 50 A1 ?? ?? ?? ?? 50 53 6A 00 51 8B 4A 40"
+prologue = "8B 0D"
+
+[signatures.quest_mgr_store]
+hint_va = 0x02557C50
+pattern = "C6 45 FC 4B 85 C0 74 09 8B C8 E8 ?? ?? ?? ?? EB 02 33 C0 C6 45 FC 09 6A 14 A3 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 04"
+prologue = "C6 45 FC 4B 85 C0 74 09"
+
+[signatures.char_vt_d18]
+hint_va = 0x027691A0
+pattern = "8B 81 3C 64 00 00 85 C0 75 05 B8 50 3C 6A 05 C3"
+prologue = "8B 81 3C 64 00 00 85 C0"
+
+[signatures.char_get_skill_mgr]
+hint_va = 0x0276E500
+pattern = "55 8B EC 6A FF 68 6B 60 0E 04 64 A1 00 00 00 00 50 51 A1 DC 3B 5B 05 33 C5 50 8D 45 F4 64 A3 00 00 00 00 8B 81 40 64 00 00 85 C0 75"
+prologue = "55 8B EC 6A FF 68 6B 60"
+
+[signatures.skill_mgr_get_slot_by_id]
+hint_va = 0x0295CAC0
+pattern = "55 8B EC 8B 55 08 56 85 D2 78 1E 8B 71 74 8B 41 78 2B C6 D1 F8 3B D0 7D 10 72 05 E8 D1 6D 51 01"
+prologue = "55 8B EC 8B 55 08 56 85"
+
+[signatures.skill_mgr_find_quick_slot]
+hint_va = 0x0295DB50
+pattern = "55 8B EC 53 8B 5D 08 56 57 8B F9 33 F6 8D 49 00 8B 4F 60 8B 47 64 2B C1"
+prologue = "55 8B EC 53 8B 5D 08 56"
+
+[signatures.char_use_skill_job_base]
+hint_va = 0x0244E390
+pattern = "55 8B EC 83 EC 0C 53 56 57 8B 7D 08 57 8B F1 E8 FC 0C 36 00 D9 5D FC 8B"
+prologue = "55 8B EC 83 EC 0C 53 56"
+
+[signatures.channel_change_mgr]
+hint_va = 0x01F4CF70
+pattern = "55 8B EC 6A FF 68 AE 99 0E 04 64 A1 00 00 00 00 50 A1 DC 3B 5B 05 33 C5 50 8D 45 F4 64 A3 00 00"
+prologue = "55 8B EC 6A FF 68 AE 99"
+
+[signatures.request_change_channel]
+hint_va = 0x01F4EB60
+pattern = "55 8B EC 6A FF 68 E6 9E 0E 04 64 A1 00 00 00 00 50 83 EC 18 53 56 57 A1 DC 3B 5B 05 33 C5 50 8D 45 F4 64 A3 00 00 00 00 8B F1 8B 7D"
+prologue = "55 8B EC 6A FF 68 E6 9E"
+
+[signatures.channel_find_by_no]
+hint_va = 0x01B39E40
+pattern = "55 8B EC 83 EC 0C 53 56 57 8D 45 F4 50 B9 98 8C 67 05 E8 99 47 71 00 8B"
+prologue = "55 8B EC 83 EC 0C 53 56"
+
+[signatures.swordman_proc_skill]
+hint_va = 0x021DDBC0
+pattern = "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC 08 01 00 00 53 56 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 8B F1 8B 06 8B 90 EC 00 00 00 FF D2 83 F8 04 0F 84 DE 1B 00 00"
+prologue = "55 8B EC 6A FF 68"

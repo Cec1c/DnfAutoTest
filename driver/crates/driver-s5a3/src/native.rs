@@ -13,10 +13,20 @@ const INVENTORY: i32 = 221;
 const KEY_NOTICE: i32 = 0x2D6;
 const KEY_NOTICE_TEXT: &str =
     "正在修改当前空格键的快捷键。为了更好的键盘操作，请将设置的功能更改为其它按键。";
+const PVP_DOJO_NOTICE_TEXT: &str =
+    "请在风铃道场中继续进行修炼。完成所有修炼后，可以获得决斗场经验和奖励。";
 
+#[derive(Clone, Copy)]
 pub(super) enum Scene {
     CharacterSelect(usize),
     Town,
+    PvpLobby(Option<i32>),
+    PvpMatch(i32),
+    Dungeon(Option<i32>),
+    SelectDungeon,
+    SelectChannel,
+    Login,
+    Loading,
     Unknown,
 }
 
@@ -133,26 +143,124 @@ pub(super) fn scene() -> Scene {
         };
         *value = decoded.wrapping_sub(offset as u8);
     }
-    let (module, vtable_rva) = match u32::from_le_bytes(index) {
-        0 => (0xB0, o.character_select_vtable),
-        1 => (0xB4, o.town_vtable),
-        _ => return Scene::Unknown,
-    };
-    let Some(active) = pointer(manager + module) else {
-        return Scene::Unknown;
-    };
-    if word(active) != Some(rva(vtable_rva)) {
-        return Scene::Unknown;
+    identify(manager, u32::from_le_bytes(index), o).unwrap_or(Scene::Unknown)
+}
+
+impl Scene {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CharacterSelect(_) => "character_select",
+            Self::Town => "town",
+            Self::PvpLobby(_) => "pvp_lobby",
+            Self::PvpMatch(_) => "pvp_match",
+            Self::Dungeon(_) => "dungeon",
+            Self::Loading => "loading",
+            Self::SelectDungeon => "select_dungeon",
+            Self::SelectChannel => "select_channel",
+            Self::Login => "login",
+            Self::Unknown => "unknown",
+        }
     }
-    if module == 0xB0 {
-        Scene::CharacterSelect(active)
-    } else {
-        Scene::Town
+    pub fn dungeon(self) -> Option<i32> {
+        if let Self::Dungeon(id) = self {
+            id
+        } else {
+            None
+        }
+    }
+    fn playing(self) -> bool {
+        matches!(
+            self,
+            Self::Town
+                | Self::PvpLobby(_)
+                | Self::PvpMatch(_)
+                | Self::Dungeon(_)
+                | Self::SelectDungeon
+        )
     }
 }
 
+fn is_pvp(kind: usize) -> bool {
+    matches!(kind, 4 | 5 | 7..=10 | 13 | 14 | 20 | 24 | 31 | 34 | 35 | 41)
+}
+fn in_match(state: i32) -> bool {
+    matches!(state,2..=4|7..=9|14..=16)
+}
+fn global(key: &str) -> Option<usize> {
+    Some(rva(*offsets()?.globals.get(key)?))
+}
+fn verified(key: &str) -> Option<usize> {
+    let sig = offsets()?.gameplay.get(key)?;
+    matches_rva(sig.rva, &sig.prologue).then(|| rva(sig.rva))
+}
+fn scene_probes() -> bool {
+    [
+        "get_effective_scene",
+        "set_draw_loading_mode",
+        "is_pvp_channel_type",
+        "pvp_is_in_match",
+    ]
+    .iter()
+    .all(|k| verified(k).is_some())
+}
+
+fn identify(manager: usize, mut index: u32, o: &S5a3Offsets) -> Option<Scene> {
+    let extended = scene_probes();
+    if extended {
+        if index == 18 || word(global("draw_loading_cb")?)? != 0 {
+            return Some(Scene::Loading);
+        }
+        let extra = word(global("scene_override")?)?;
+        if extra != 0 {
+            let vt = pointer(extra)?;
+            if [0x0491FFBC, 0x04880704, 0x04836EE4, 0x04D358B4, 0x04771424]
+                .into_iter()
+                .any(|v| address(v) == vt)
+            {
+                index = 3;
+            }
+        }
+    }
+    let module = |idx, vt| {
+        let active = pointer(manager + 0xb0 + idx * 4)?;
+        (word(active)? == rva(vt)).then_some(active)
+    };
+    Some(match index {
+        0 => Scene::CharacterSelect(module(0usize, o.character_select_vtable)?),
+        1 => {
+            module(1, o.town_vtable)?;
+            if extended && is_pvp(word(manager + 0xfc8)?) {
+                Scene::PvpLobby(None)
+            } else {
+                Scene::Town
+            }
+        }
+        _ if !extended => return None,
+        2 => Scene::SelectDungeon,
+        5 => Scene::SelectChannel,
+        7 => Scene::Login,
+        4 => {
+            let pvp = module(4, *o.vtables.get("pvp")?)?;
+            let state = word(pvp + 0x78)? as i32;
+            if in_match(state) {
+                Scene::PvpMatch(state)
+            } else {
+                Scene::PvpLobby(Some(state))
+            }
+        }
+        3 | 8..=17 | 19..=23 => {
+            let main = module(3, *o.vtables.get("main_game")?)?;
+            let id = pointer(main + 0x70)
+                .and_then(|p| pointer(p + 0xc8))
+                .and_then(|p| word(p + 0x19c));
+            Scene::Dungeon(id.map(|v| v as i32))
+        }
+        _ => return None,
+    })
+}
+
 pub(super) fn character() -> Option<String> {
-    if !matches!(scene(), Scene::Town) {
+    if !scene().playing() {
         return None;
     }
     let o = offsets()?;
@@ -267,7 +375,16 @@ pub(super) fn modal() -> Option<bool> {
     Some(word(checker + 0x4c)? != 0)
 }
 
-pub(super) fn key_notice() -> Option<usize> {
+fn expected_notice_text(current: Scene) -> Option<&'static str> {
+    match current {
+        Scene::Town => Some(KEY_NOTICE_TEXT),
+        Scene::PvpLobby(None) => Some(PVP_DOJO_NOTICE_TEXT),
+        _ => None,
+    }
+}
+
+pub(super) fn key_notice(current: Scene) -> Option<usize> {
+    let expected = expected_notice_text(current)?;
     let o = offsets()?;
     let manager = pointer(rva(o.window_manager))?;
     let window = registered_window(manager, KEY_NOTICE)??;
@@ -298,13 +415,13 @@ pub(super) fn key_notice() -> Option<usize> {
         .collect::<Option<String>>()?;
     body.chars()
         .filter(|ch| !ch.is_whitespace())
-        .eq(KEY_NOTICE_TEXT.chars())
+        .eq(expected.chars())
         .then_some(window)
 }
 
-pub(super) fn confirm_key_notice() -> Option<()> {
+pub(super) fn confirm_key_notice(current: Scene) -> Option<()> {
     let o = offsets()?;
-    let window = key_notice()?;
+    let window = key_notice(current)?;
     type Confirm = unsafe extern "thiscall" fn(usize);
     let confirm: Confirm = unsafe { std::mem::transmute(rva(o.confirm_notice.rva)) };
     unsafe { confirm(window) };
@@ -477,4 +594,449 @@ pub(super) fn craft_recipe_slot(slot: u32, expected_item_id: u32, count: u16) ->
         flush();
     }
     Some(())
+}
+
+use super::gameplay::{self, Request};
+use serde_json::{json, Value};
+fn loopback() -> bool {
+    std::env::var("DNF_AUTOTEST_HOST_MODE").as_deref() == Ok("loopback_only")
+}
+
+pub(super) fn available() -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if !loopback() {
+        return names;
+    }
+    if whitebox_binding_matches() {
+        names.push(gameplay::PACKET)
+    }
+    if !scene_probes() {
+        return names;
+    }
+    names.push(gameplay::CHARACTER);
+    if [
+        "channel_change_mgr",
+        "request_change_channel",
+        "channel_find_by_no",
+    ]
+    .iter()
+    .all(|key| verified(key).is_some())
+    {
+        names.push(gameplay::CHANNEL);
+    }
+    if verified("quest_mgr_store").is_some()
+        && verified("has_active_quest").is_some()
+        && verified("is_quest_cleared").is_some()
+    {
+        names.push(gameplay::QUEST);
+    }
+    if [
+        "get_my_char",
+        "char_get_skill_obj",
+        "skill_get_level",
+        "get_remain_cooltime",
+    ]
+    .iter()
+    .all(|key| verified(key).is_some())
+    {
+        names.push(gameplay::SKILL);
+        if verified("swordman_proc_skill").is_some()
+            && verified("char_use_skill").is_some()
+            && verified("ird_char_use_skill").is_some()
+        {
+            names.push(gameplay::CAST)
+        }
+    }
+    names
+}
+
+fn actor() -> Option<usize> {
+    verified("get_my_char")?;
+    let active = word(global("my_char_active")?)?;
+    let a = if active != 0 {
+        active
+    } else {
+        pointer(global("my_char_base")?)?
+    };
+    let vt = pointer(a)?;
+    (word(vt + 0xec)? == verified("char_get_state")?
+        && word(vt + 0xd18)? == verified("char_vt_d18")?
+        && word(vt + 0xd1c)? == verified("char_get_skill_mgr")?)
+    .then_some(a)
+}
+fn cast_target(a: usize) -> Option<usize> {
+    verified("char_use_skill")?;
+    verified("ird_char_use_skill")?;
+    verified("char_use_skill_job_base")?;
+    let target = pointer(pointer(a)? + 0xc60)?;
+    let relative = target.checked_sub(rva(0))?;
+    const WRAPPERS: [usize; 11] = [
+        0x0244E390, 0x01BDAC00, 0x00D930C0, 0x0164E9F0, 0x02E01BD0, 0x02E31B20, 0x02FE6C80,
+        0x021DA5A0, 0x02E2B3B0, 0x0275DBE0, 0x027E2DD0,
+    ];
+    if !offsets()?
+        .core_code
+        .iter()
+        .any(|range| range.contains(&relative))
+        || !WRAPPERS.into_iter().any(|va| address(va) == target)
+    {
+        return None;
+    }
+    Some(target)
+}
+fn tree(a: usize) -> Option<usize> {
+    word(a + 0x5d74).filter(|&t| t < 2)
+}
+fn command_target(a: usize) -> Option<usize> {
+    let table = pointer(a)?;
+    if table != address(0x04B6CF04) || cast_target(a)? != address(0x021DA5A0) {
+        return None;
+    }
+    let target = pointer(table + 0xe0c)?;
+    (target == verified("swordman_proc_skill")?).then_some(target)
+}
+fn action(a: usize) -> Option<i32> {
+    let get = verified("char_get_state")?;
+    if pointer(pointer(a)? + 0xec)? != get {
+        return None;
+    }
+    let state: unsafe extern "thiscall" fn(usize) -> i32 = unsafe { std::mem::transmute(get) };
+    Some(unsafe { state(a) })
+}
+fn character_state(current: Scene) -> Option<Value> {
+    let manager = pointer(rva(offsets()?.scene_manager))?;
+    let channel = word(manager + 0xfc8)?;
+    let pvp = match current {
+        Scene::PvpMatch(v) | Scene::PvpLobby(Some(v)) => Some(v),
+        _ => None,
+    };
+    let mut result = json!({"scene":current.name(),"channelType":channel,"isPvpChannel":is_pvp(channel),
+        "pvpState":pvp,"dungeonId":current.dungeon(),"townId":null,"areaId":null});
+    if matches!(current, Scene::Town | Scene::PvpLobby(None)) {
+        let town = pointer(manager + 0xb4)?;
+        result["townId"] = json!(word(town + 0x1e4)? as i32);
+        let area = word(town + 0x1e8)?;
+        result["areaId"] = json!(if area == 0 { -1 } else { word(area)? as i32 });
+    }
+    if let Some(a) = current.playing().then(actor).flatten() {
+        result["nativeUseSkillReady"] = json!(
+            matches!(current, Scene::Dungeon(_) | Scene::PvpMatch(_))
+                && command_target(a).is_some()
+        );
+        let table = pointer(a)?;
+        let cmd = pointer(table + 0xe0c)?;
+        result["commandBinding"] = json!({
+          "wrapperVerified":cast_target(a).is_some(),
+          "swordmanTable":table==address(0x04B6CF04),
+          "swordmanWrapper":word(table+0xc60)==Some(address(0x021DA5A0)),
+          "swordmanCommand":cmd==address(0x021DDBC0),
+          "baseStub":cmd==address(0x00711ca0),
+          "commandVerified":verified("swordman_proc_skill")==Some(cmd),
+        });
+        result["useSkillCount"] = json!(word(a + 0x5df0));
+        result["lastExecutedSkillId"] = json!(word(a + 0x695c));
+        result["skillTreeIndex"] = json!(tree(a));
+        result["currentAction"] = json!(action(a));
+    }
+    Some(result)
+}
+
+fn vector(
+    at: usize,
+    stride: usize,
+    limit: usize,
+) -> Option<std::iter::StepBy<std::ops::Range<usize>>> {
+    let start = word(at)?;
+    let end = word(at + 4)?;
+    let size = end.checked_sub(start)?;
+    if (start == 0 && end != 0) || size % stride != 0 || size / stride > limit {
+        return None;
+    }
+    Some((start..end).step_by(stride))
+}
+fn quests(ids: Option<Vec<u32>>) -> Option<Value> {
+    verified("quest_mgr_store")?;
+    verified("has_active_quest")?;
+    let manager = pointer(global("quest_manager")?)?;
+    let mut active = Vec::new();
+    for off in [8, 0x1c, 0x30] {
+        for entry in vector(manager + off, 12, 512)? {
+            let id = word(pointer(entry)?)? as u32;
+            if ids.as_ref().is_none_or(|v| v.contains(&id)) {
+                active.push(json!({"id":id}));
+            }
+        }
+    }
+    let mut cleared = Vec::new();
+    if let Some(ids) = ids {
+        let check: unsafe extern "thiscall" fn(usize, u32) -> u8 =
+            unsafe { std::mem::transmute(verified("is_quest_cleared")?) };
+        for id in ids {
+            if unsafe { check(manager, id) } != 0 {
+                cleared.push(id)
+            }
+        }
+    } else {
+        let head = pointer(manager + 0xd0)?;
+        let count = word(manager + 0xd4)?;
+        if count > 16384 {
+            return None;
+        }
+        let mut node = pointer(head)?;
+        for _ in 0..count {
+            if node == head {
+                return None;
+            }
+            cleared.push(word(node + 8)? as u32);
+            node = pointer(node)?;
+        }
+        if node != head {
+            return None;
+        }
+    }
+    Some(json!({"active":active,"cleared":cleared,"progressAvailable":false}))
+}
+
+// The game owns levels, action and cooldown. No copies of protected value logic.
+fn skill_table(a: usize) -> Option<[u32; 512]> {
+    verified("char_get_skill_obj")?;
+    let mut bytes = [0; 2048];
+    read_bytes(a + 0x4d74 + tree(a)? * 2048, &mut bytes)?;
+    Some(std::array::from_fn(|i| {
+        u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap())
+    }))
+}
+fn quick(a: usize) -> Option<Vec<(usize, u32)>> {
+    verified("skill_mgr_get_slot_by_id")?;
+    verified("skill_mgr_find_quick_slot")?;
+    let local = word(a + 0x6440)?;
+    let manager = if local == 0 {
+        pointer(global("skill_manager")?)?
+    } else {
+        local
+    };
+    let map = vector(manager + 0x74, 2, 4096)?;
+    let start = word(manager + 0x74)?;
+    let mut bytes = vec![0; map.count() * 2];
+    if !bytes.is_empty() {
+        read_bytes(start, &mut bytes)?;
+    }
+    Some(quick_indices(&bytes))
+}
+fn quick_indices(bytes: &[u8]) -> Vec<(usize, u32)> {
+    let mut slots: Vec<_> = bytes
+        .chunks_exact(2)
+        .enumerate()
+        .filter_map(|(id, p)| {
+            let slot = u16::from_le_bytes([p[0], p[1]]) as usize;
+            (slot < 12).then_some((slot, id as u32))
+        })
+        .collect();
+    slots.sort_unstable();
+    slots
+}
+fn skill_info(obj: usize) -> Option<(i32, i32)> {
+    let vt = pointer(obj)?;
+    pointer(vt)?;
+    let level: unsafe extern "thiscall" fn(usize, i32) -> i32 =
+        unsafe { std::mem::transmute(verified("skill_get_level")?) };
+    let cd: unsafe extern "thiscall" fn(usize, u8) -> i32 =
+        unsafe { std::mem::transmute(verified("get_remain_cooltime")?) };
+    let lv = unsafe { level(obj, 0) };
+    if !(0..=255).contains(&lv) {
+        return None;
+    }
+    Some((lv, unsafe { cd(obj, 0) }.max(0)))
+}
+fn skills(ids: Option<Vec<u32>>) -> Option<Value> {
+    let a = actor()?;
+    let table = skill_table(a)?;
+    let mut learned = Vec::new();
+    let mut cooldowns = Vec::new();
+    let mut slots = Vec::new();
+    for (id, &obj) in table.iter().enumerate() {
+        if obj == 0 || ids.as_ref().is_some_and(|v| !v.contains(&(id as u32))) {
+            continue;
+        }
+        let (lv, cd) = skill_info(obj as usize)?;
+        if lv > 0 {
+            learned.push(json!({"skillId":id,"level":lv}))
+        }
+        cooldowns.push(json!({"skillId":id,"remainingMs":cd}));
+    }
+    let quick_slots = quick(a);
+    let slots_available = quick_slots.is_some();
+    for (slot, id) in quick_slots.unwrap_or_default() {
+        if ids.as_ref().is_none_or(|v| v.contains(&id)) {
+            slots.push(json!({"slot":slot,"skillId":id}))
+        }
+    }
+    Some(
+        json!({"learned":learned,"quickSlots":slots_available.then_some(slots),"cooldowns":cooldowns}),
+    )
+}
+
+fn cast(id: u32, require_slot: bool) -> Option<Value> {
+    let a = actor()?;
+    let table = skill_table(a)?;
+    let obj = *table.get(id as usize)? as usize;
+    if obj == 0 || (require_slot && !quick(a)?.iter().any(|s| s.1 == id)) {
+        return None;
+    }
+    let (level, cd) = skill_info(obj)?;
+    if level <= 0 || cd != 0 {
+        return None;
+    }
+    let target = command_target(a)?;
+    let before = action(a)?;
+    if before != 0 {
+        return None;
+    }
+    // This dispatcher returns void. Only subsequent observations establish a cast.
+    let proc: unsafe extern "thiscall" fn(usize, i32) = unsafe { std::mem::transmute(target) };
+    unsafe { proc(a, id as i32) };
+    let same = actor() == Some(a) && skill_table(a).is_some_and(|t| t[id as usize] as usize == obj);
+    Some(
+        json!({"skillId":id,"dispatched":true,"transport":"native_skill_command",
+        "actionBefore":before,"actionState":if same{action(a)}else{None},
+        "cooldownRemainingMs":if same{skill_info(obj).map(|v|v.1)}else{None}}),
+    )
+}
+
+fn local_endpoint(ip: u32, port: u16) -> bool {
+    matches!(ip.to_le_bytes(), [127, 0, 0, 1 | 2]) && port != 0
+}
+fn change_channel(id: u32) -> Option<Value> {
+    verified("channel_find_by_no")?;
+    let list = global("channel_list")?;
+    let vt = rva(*offsets()?.vtables.get("channel_info")?);
+    let mut endpoint = None;
+    let mut count = 0;
+    for at in vector(list + 4, 4, 512)? {
+        let info = pointer(at)?;
+        if pointer(info)? != vt {
+            return None;
+        }
+        count += 1;
+        if word(info + 0x70)? != id as usize {
+            continue;
+        }
+        let ip = word(info + 0xa8)? as u32;
+        let mut raw = [0; 2];
+        read_bytes(info + 0xac, &mut raw)?;
+        let port = u16::from_le_bytes(raw);
+        if !local_endpoint(ip, port) || endpoint.is_some() {
+            return None;
+        }
+        endpoint = Some((ip, port, word(info + 8)?));
+    }
+    let Some((ip, port, kind)) = endpoint else {
+        return Some(
+            json!({"dispatched":false,"channel_id":id,"reason":"not_in_directory","entries":count}),
+        );
+    };
+    let get: unsafe extern "C" fn() -> usize =
+        unsafe { std::mem::transmute(verified("channel_change_mgr")?) };
+    let request: unsafe extern "thiscall" fn(usize, i32, u32, u32) =
+        unsafe { std::mem::transmute(verified("request_change_channel")?) };
+    let mgr = unsafe { get() };
+    if mgr == 0 {
+        return None;
+    }
+    unsafe { request(mgr, 6, ip, port.into()) };
+    Some(json!({"dispatched":true,"channel_id":id,"channelType":kind}))
+}
+
+fn packet(op: u16, bytes: Vec<u8>) -> Option<Value> {
+    if !whitebox_binding_matches() {
+        return None;
+    }
+    let wb = offsets()?.whitebox.as_ref()?;
+    let get: unsafe extern "C" fn() -> usize =
+        unsafe { std::mem::transmute(rva(wb.net_singleton.rva)) };
+    let begin: unsafe extern "thiscall" fn(usize, u32) =
+        unsafe { std::mem::transmute(rva(wb.net_begin_op.rva)) };
+    let write: unsafe extern "thiscall" fn(usize, u8) -> u32 =
+        unsafe { std::mem::transmute(rva(wb.net_write_u8.rva)) };
+    let flush: unsafe extern "C" fn() = unsafe { std::mem::transmute(rva(wb.net_flush.rva)) };
+    let net = unsafe { get() };
+    if net == 0 || byte(net + 8)? == 0 {
+        return None;
+    }
+    unsafe {
+        begin(net, op.into());
+        for &b in &bytes {
+            write(get(), b);
+        }
+        flush();
+    }
+    Some(json!({"opcode":op,"dispatched":true,"bytes":bytes.len()}))
+}
+
+pub(super) fn execute(req: Request) -> Option<Value> {
+    if !loopback() {
+        return None;
+    }
+    let current = scene();
+    match req {
+        Request::Character => character_state(current),
+        Request::Quests(ids) if current.playing() => quests(ids),
+        Request::Skills(ids) if current.playing() => skills(ids),
+        Request::Cast(id, slot)
+            if matches!(current, Scene::PvpMatch(_) | Scene::Dungeon(Some(_))) =>
+        {
+            cast(id, slot)
+        }
+        Request::Channel(id) if matches!(current, Scene::Town | Scene::PvpLobby(None)) => {
+            change_channel(id)
+        }
+        Request::Packet(op, data) if current.playing() => packet(op, data),
+        _ => None,
+    }
+}
+pub(super) fn device() -> Option<usize> {
+    verified("d3d9_create_device")?;
+    verified("d3d9_present_frame")?;
+    if !loopback() || byte(global("d3d9_present_skip")?)? != 0 {
+        return None;
+    }
+    let device = pointer(global("d3d9_device")?)?;
+    pointer(pointer(device)? + 17 * 4)?;
+    Some(device)
+}
+
+#[cfg(test)]
+mod gameplay_tests {
+    use super::*;
+    #[test]
+    fn quick_slot_indices_are_sorted_and_ignore_extended_slots() {
+        assert_eq!(
+            quick_indices(&[255, 255, 11, 0, 0, 0, 12, 0, 203, 0]),
+            vec![(0, 2), (11, 1)]
+        );
+    }
+    #[test]
+    fn channel_addresses_are_local_only() {
+        assert!(local_endpoint(u32::from_le_bytes([127, 0, 0, 2]), 10001));
+        assert!(!local_endpoint(u32::from_le_bytes([127, 0, 0, 1]), 0));
+        assert!(!local_endpoint(u32::from_le_bytes([1, 0, 0, 127]), 123));
+    }
+    #[test]
+    fn scene_boundaries() {
+        assert!(is_pvp(4) && is_pvp(41) && !is_pvp(6) && !is_pvp(0));
+        assert!(in_match(2) && in_match(16) && !in_match(5) && !in_match(17));
+        assert!(!Scene::Loading.playing() && Scene::PvpLobby(None).playing());
+        assert_eq!(Scene::Dungeon(Some(5000)).dungeon(), Some(5000));
+    }
+    #[test]
+    fn confirmable_notice_is_scene_scoped() {
+        assert_eq!(expected_notice_text(Scene::Town), Some(KEY_NOTICE_TEXT));
+        assert_eq!(
+            expected_notice_text(Scene::PvpLobby(None)),
+            Some(PVP_DOJO_NOTICE_TEXT)
+        );
+        assert_eq!(expected_notice_text(Scene::PvpLobby(Some(5))), None);
+        assert_eq!(expected_notice_text(Scene::PvpMatch(4)), None);
+        assert_eq!(expected_notice_text(Scene::Dungeon(Some(5000))), None);
+    }
 }

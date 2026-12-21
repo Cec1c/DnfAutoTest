@@ -126,8 +126,7 @@ pub(crate) fn capture_window_png(
     use serde_json::json;
     use sha2::{Digest, Sha256};
     use std::{
-        fs,
-        ptr,
+        fs, ptr,
         sync::atomic::{AtomicU64, Ordering},
     };
     use windows_sys::Win32::{
@@ -148,67 +147,74 @@ pub(crate) fn capture_window_png(
     })?;
     let artifact_dir = resolve_artifact_dir(Path::new(&raw_dir))?;
 
-    let mut rect = RECT::default();
-    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
-        return Err(DriverError::new(
-            "window_unavailable",
-            "Could not query game window bounds",
-        ));
-    }
-    let width = (rect.right - rect.left).clamp(0, 4096) as u32;
-    let height = (rect.bottom - rect.top).clamp(0, 4096) as u32;
-    if width == 0 || height == 0 {
-        return Err(DriverError::new(
-            "window_unavailable",
-            "Game window has zero dimensions",
-        ));
-    }
+    let (width, height, pixels, source, fallback_reason) = match super::backbuffer::capture() {
+        Ok((w, h, px)) => (w, h, px, "d3d9_backbuffer", None),
+        Err(reason) => {
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            return Err(DriverError::new(
+                "window_unavailable",
+                "Could not query game window bounds",
+            ));
+        }
+        let width = (rect.right - rect.left).clamp(0, 4096) as u32;
+        let height = (rect.bottom - rect.top).clamp(0, 4096) as u32;
+        if width == 0 || height == 0 {
+            return Err(DriverError::new(
+                "window_unavailable",
+                "Game window has zero dimensions",
+            ));
+        }
 
-    let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
-    let captured = unsafe {
-        let screen_dc = GetDC(ptr::null_mut());
-        if screen_dc.is_null() {
-            return Err(DriverError::new("capture_failed", "GetDC failed"));
-        }
-        let mem_dc = CreateCompatibleDC(screen_dc);
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = width as i32;
-        info.bmiHeader.biHeight = -(height as i32); // top-down DIB
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        info.bmiHeader.biCompression = BI_RGB;
-        let mut bits: *mut std::ffi::c_void = ptr::null_mut();
-        let bitmap = if !mem_dc.is_null() {
-            CreateDIBSection(mem_dc, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0)
-        } else {
-            ptr::null_mut()
-        };
-        let mut ok = false;
-        if !bitmap.is_null() && !bits.is_null() {
-            let old = SelectObject(mem_dc, bitmap);
-            ok = PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT) != 0
-                || PrintWindow(hwnd, mem_dc, 0) != 0;
-            if ok {
-                ptr::copy_nonoverlapping(bits.cast::<u8>(), pixels.as_mut_ptr(), pixels.len());
+        let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
+        let captured = unsafe {
+            let screen_dc = GetDC(ptr::null_mut());
+            if screen_dc.is_null() {
+                return Err(DriverError::new("capture_failed", "GetDC failed"));
             }
-            SelectObject(mem_dc, old);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = width as i32;
+            info.bmiHeader.biHeight = -(height as i32); // top-down DIB
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut std::ffi::c_void = ptr::null_mut();
+            let bitmap = if !mem_dc.is_null() {
+                CreateDIBSection(mem_dc, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0)
+            } else {
+                ptr::null_mut()
+            };
+            let mut ok = false;
+            if !bitmap.is_null() && !bits.is_null() {
+                let old = SelectObject(mem_dc, bitmap);
+                ok = PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT) != 0
+                    || PrintWindow(hwnd, mem_dc, 0) != 0;
+                if ok {
+                    ptr::copy_nonoverlapping(bits.cast::<u8>(), pixels.as_mut_ptr(), pixels.len());
+                }
+                SelectObject(mem_dc, old);
+            }
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            if !mem_dc.is_null() {
+                DeleteDC(mem_dc);
+            }
+            ReleaseDC(ptr::null_mut(), screen_dc);
+            ok
+        };
+        if !captured {
+            return Err(DriverError::new(
+                "capture_failed",
+                "PrintWindow could not capture the offscreen window",
+            ));
         }
-        if !bitmap.is_null() {
-            DeleteObject(bitmap);
+        (width, height, pixels, "print_window_fallback", Some(reason))
         }
-        if !mem_dc.is_null() {
-            DeleteDC(mem_dc);
-        }
-        ReleaseDC(ptr::null_mut(), screen_dc);
-        ok
     };
-    if !captured {
-        return Err(DriverError::new(
-            "capture_failed",
-            "PrintWindow could not capture the offscreen window",
-        ));
-    }
+    let ratio = non_black_ratio(&pixels);
     let png = encode_bgra_png(width, height, &pixels)
         .ok_or_else(|| DriverError::new("capture_failed", "PNG encoding failed"))?;
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -217,26 +223,66 @@ pub(crate) fn capture_window_png(
     fs::write(&dest, &png)
         .map_err(|_| DriverError::new("capture_failed", "Could not write capture artifact"))?;
     let digest = format!("{:x}", Sha256::digest(&png));
-    Ok(json!({
+    let mut out = json!({
         "file": filename,
         "format": "png",
         "width": width,
         "height": height,
         "bytes": png.len(),
         "sha256": digest,
-    }))
+        "captureSource":source,
+        "nonBlackRatio":ratio,
+        "blankFrame":ratio<0.01,
+    });
+    if let Some(reason) = fallback_reason {
+        out["fallbackReason"] = json!(reason);
+    }
+    Ok(out)
+}
+
+fn non_black_ratio(pixels: &[u8]) -> f64 {
+    let total = pixels.len() / 4;
+    if total == 0 {
+        return 0.0;
+    }
+    pixels
+        .chunks_exact(4)
+        .filter(|p| p[..3].iter().any(|&c| c > 8))
+        .count() as f64
+        / total as f64
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn threshold_ignores_alpha() {
+        assert_eq!(super::non_black_ratio(&[8, 8, 8, 255, 9, 0, 0, 0]), 0.5);
+        assert_eq!(super::non_black_ratio(&[0; 16]), 0.0);
+    }
     use super::*;
 
     #[test]
     fn capture_name_blocks_traversal_and_special_characters() {
         assert_eq!(validate_capture_name(None).unwrap(), "frame");
-        assert_eq!(validate_capture_name(Some("town_shot-01")).unwrap(), "town_shot-01");
-        for bad in ["", "..", "../x", "a/b", "a\\b", "a:b", "a.png", "a b", &"x".repeat(49)] {
-            assert!(validate_capture_name(Some(bad)).is_err(), "expected reject: {bad}");
+        assert_eq!(
+            validate_capture_name(Some("town_shot-01")).unwrap(),
+            "town_shot-01"
+        );
+        for bad in [
+            "",
+            "..",
+            "../x",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "a.png",
+            "a b",
+            &"x".repeat(49),
+        ] {
+            assert!(
+                validate_capture_name(Some(bad)).is_err(),
+                "expected reject: {bad}"
+            );
         }
     }
 

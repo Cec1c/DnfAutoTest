@@ -35,6 +35,7 @@ if ($LASTEXITCODE) { throw "卫生守卫或离线单测失败" }
 - `dat doctor --json`：结构化返回 Python、Framework、Profile（`s5a3` ready / `s5a9` headless-ready）、`s5a9_harness`、回环策略、`release-guard` 与 Rust 工具链状态。
 - `dat verify --with-rust`：在已安装 Rust 时追加运行 Rust 工作区测试与 `sigscan`/`release-guard` 断言。
 - `dat run --mock`：一键执行零客户端的命名管道鉴权、断线恢复与多实例隔离冒烟（`scripts/mock_smoke.bat`）。
+- `dat repro <spec.yaml> --sandbox-config <PATH> [--check | --provider mod:Cls --output DIR]`：静态校验或运行隔离本地多实例 YAML 复现剧本，输出 `report.md`、`result.json` 与 D3D9 截帧产物。
 - `dat mcp`：自动附带 `--skill-dir skills/dnf-autotest` 启动 `game-automation-mcp`（stdio）。
 
 ## 3. 独立非游戏宿主验证（M0-B1）
@@ -68,9 +69,9 @@ if ($LASTEXITCODE) { throw "x86 驱动构建失败" }
 运行时关键核查项：
 - **令牌传递**：父进程经私有非终端 stdin 写入 64 位十六进制 `SessionToken`（后跟 `\n`）；启动器就绪后输出脱敏 JSON（不含令牌）；
 - **本地 90 测试服回环规则**：引导频道服监听 `127.0.0.1:7001`，游戏频道监听与对外广播地址使用 `127.0.0.2`（原生 90 客户端 `AutoSelectChannel` 会跳过 `127.0.0.1`）；
-- **静默零干扰主证**：经 `state` 核对 `/details/runtime`（`offsetSource="profile"`、`matchedSignatures=9`、`whiteboxSignatures=8`、`whiteboxReady=true`）、`/details/client_window/foreground=false`、`onScreen=false`、`visibleOnScreenCount=0` 与 `/details/audio` 静音；
-- **业务白盒读写**：进城后调用 `s5a3.inventory_slots` 读实槽、`s5a3.craft_recipe_slot` 校验槽位物品后在 UI 线程调用原生 `op25` 发包，并与隔离测试服数据库真值交叉比对；
-- **离屏截屏边界**：`s5a3.capture_frame`（`PrintWindow`）在离屏硬件 D3D9 表面可能偶发黑帧，仅作辅助留痕，不得替代结构化与 DB 主证；
+- **静默零干扰主证**：经 `state` 核对 `/details/runtime`（`offsetSource="profile"`、`matchedSignatures=9`、`whiteboxSignatures=8`、`whiteboxReady=true`，以及可选的 25 项玩法/D3D9 探针 `gameplaySignatures`）、`/details/client_window/foreground=false`、`onScreen=false`、`visibleOnScreenCount=0` 与 `/details/audio` 静音；
+- **业务白盒读写**：进城后调用 `s5a3.inventory_slots` 读实槽、`s5a3.craft_recipe_slot` 校验槽位物品后调用原生 `op25` 发包；若玩法探针命中，还可通过 `s5a3.character_state`/`skill_state`/`quest_state`/`change_channel`/`send_packet`/`use_skill` 与隔离测试服数据库真值交叉比对；
+- **离屏截帧边界**：`s5a3.capture_frame` 优先在渲染线程过滤主窗口抓取 `d3d9_backbuffer` 并校验 `nonBlackRatio`/`blankFrame`（支持跨分辨率 D3D9 `Reset` 多虚表恢复）；`print_window_fallback` 仅用于诊断，不计入 `dat repro` 通过证据；
 - **收尾清场**：关闭启动器 stdin（EOF）即触发管道关闭与 `WM_CLOSE` 优雅退出；完成后核查测试客户端 PID、命名管道与临时测试服进程/容器均为 **0 残留**。
 
 > **S5A9（DNF 95）说明**：当前处于 **`headless-ready`（M1-A）** 状态（见 `profiles/dnf95/README.md`）。20/20 `.text` 唯一 AOB 基线、`framework` `s5a9` 版本工厂（`6.3.7.24-x86`）、`test-launcher --driver s5a9`（支持原生 `127.0.0.1` 参数）及 `repro-kit/sandbox_sdk/s5a9_harness.py`（`ServerS5A9` 隔离 SQLite 回环生命周期 + `ready.json` + `/api/admin/v1/*` + `--packet-http-port` + `stop.request`）已就绪；M1-B 实机静默驱动 `driver-s5a9` 正在推进中。

@@ -12,7 +12,8 @@ const CAPTURE_FRAME: &str = "s5a3.capture_frame";
 const INVENTORY_SLOTS: &str = "s5a3.inventory_slots";
 const CRAFT_RECIPE_SLOT: &str = "s5a3.craft_recipe_slot";
 const NATIVE_UI_UNAVAILABLE: &str = "The S5A3 host has no verified native inventory binding";
-const WHITEBOX_UNAVAILABLE: &str = "The S5A3 host has no verified whitebox inventory/recipe binding";
+const WHITEBOX_UNAVAILABLE: &str =
+    "The S5A3 host has no verified whitebox inventory/recipe binding";
 
 #[derive(Clone, Copy)]
 pub(super) enum Inventory {
@@ -42,6 +43,7 @@ pub(super) struct WhiteboxUi {
 }
 
 pub struct S5a3Driver {
+    pub(super) gameplay: Option<super::gameplay::Bindings>,
     close: fn() -> DriverResult<ActionOutcome>,
     window_ready: fn() -> Option<bool>,
     native: Option<NativeUi>,
@@ -94,6 +96,7 @@ impl S5a3Driver {
             window_ready,
             native,
             whitebox: None,
+            gameplay: None,
             diagnostics: None,
             capture: None,
             inventory_object: None,
@@ -260,6 +263,14 @@ impl DnfDriver for S5a3Driver {
                 }),
             });
         }
+        if let Some(bindings) = &self.gameplay {
+            extensions.extend(
+                bindings
+                    .names
+                    .iter()
+                    .map(|name| super::gameplay::schema(name)),
+            );
+        }
         if self.capture.is_some() {
             extensions.push(Extension {
                 name: CAPTURE_FRAME.into(),
@@ -271,14 +282,15 @@ impl DnfDriver for S5a3Driver {
                 }),
                 result: json!({
                     "type":"object",
-                    "required":["file","format","width","height","bytes","sha256"],
+                    "required":["file","format","width","height","bytes","sha256","captureSource","nonBlackRatio","blankFrame"],
                     "properties":{
                         "file":{"type":"string"},
                         "format":{"type":"string"},
                         "width":{"type":"integer"},
                         "height":{"type":"integer"},
                         "bytes":{"type":"integer"},
-                        "sha256":{"type":"string"}
+                        "sha256":{"type":"string"},
+                        "captureSource":{"type":"string"},"nonBlackRatio":{"type":"number"},"blankFrame":{"type":"boolean"}
                     }
                 }),
             });
@@ -391,6 +403,9 @@ impl DnfDriver for S5a3Driver {
     }
 
     fn extension(&mut self, name: &str, params: Value) -> DriverResult<Value> {
+        if let Some(b) = self.gameplay.as_ref().filter(|b| b.names.contains(&name)) {
+            return (b.dispatch)(super::gameplay::parse(name, params)?);
+        }
         if name == INVENTORY_SLOTS {
             let wb = self
                 .whitebox
@@ -504,13 +519,9 @@ impl DnfDriver for S5a3Driver {
                 .ok_or_else(|| DriverError::new("invalid_params", "Expected an object"))?;
             let label = match obj.len() {
                 0 => None,
-                1 => Some(
-                    obj.get("name")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| {
-                            DriverError::new("invalid_params", "Only optional string 'name' allowed")
-                        })?,
-                ),
+                1 => Some(obj.get("name").and_then(Value::as_str).ok_or_else(|| {
+                    DriverError::new("invalid_params", "Only optional string 'name' allowed")
+                })?),
                 _ => {
                     return Err(DriverError::new(
                         "invalid_params",
@@ -656,9 +667,12 @@ mod tests {
             "unsupported"
         );
         assert_eq!(
-            bare.extension(CRAFT_RECIPE_SLOT, json!({"slot": 69, "expectedItemId": 490007866}))
-                .unwrap_err()
-                .code,
+            bare.extension(
+                CRAFT_RECIPE_SLOT,
+                json!({"slot": 69, "expectedItemId": 490007866})
+            )
+            .unwrap_err()
+            .code,
             "unsupported"
         );
 
@@ -678,9 +692,13 @@ mod tests {
                 }))
             },
         };
-        let mut driver = S5a3Driver::new(|| unreachable!(), || Some(true), None).with_whitebox(Some(wb));
+        let mut driver =
+            S5a3Driver::new(|| unreachable!(), || Some(true), None).with_whitebox(Some(wb));
         assert_eq!(
-            driver.extension(INVENTORY_SLOTS, json!({"list": 99})).unwrap_err().code,
+            driver
+                .extension(INVENTORY_SLOTS, json!({"list": 99}))
+                .unwrap_err()
+                .code,
             "invalid_params"
         );
         let slots = driver
@@ -692,7 +710,10 @@ mod tests {
         );
         assert_eq!(
             driver
-                .extension(CRAFT_RECIPE_SLOT, json!({"slot": 2, "expectedItemId": 490007866}))
+                .extension(
+                    CRAFT_RECIPE_SLOT,
+                    json!({"slot": 2, "expectedItemId": 490007866})
+                )
                 .unwrap_err()
                 .code,
             "invalid_params"
