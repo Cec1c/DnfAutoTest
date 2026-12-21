@@ -38,6 +38,9 @@ def create(config, info):
         name: DriverRead("extension", f"s5a3.{name}", allowed_args=frozenset())
         for name in ("inventory_state", "character_roster") if f"s5a3.{name}" in available
     }
+    for name, args in (("character_state", ()), ("skill_state", ("skillIds",)), ("quest_state", ("questIds",))):
+        if f"s5a3.{name}" in available:
+            reads[name] = DriverRead("extension", f"s5a3.{name}", allowed_args=frozenset(args))
     if "s5a3.inventory_slots" in available:
         reads["inventory_slots"] = DriverRead(
             "extension", "s5a3.inventory_slots", allowed_args=frozenset({"list", "slots"})

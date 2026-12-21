@@ -10,6 +10,7 @@
 .\dat.cmd versions --json  # 查看 S5A3 (ready) / S5A9 (headless-ready) / S9A5 兼容矩阵
 .\dat.cmd verify           # 0-leak 卫生扫描 + 仓检/架构守卫 + 离线全量 pytest
 .\dat.cmd verify --with-rust  # 追加 Rust 工作区与 sigscan/release-guard 单测
+.\dat.cmd repro <spec.yaml> --sandbox-config <PATH> --check  # 校验多实例隔离复现剧本
 .\dat.cmd mcp              # 以仓库默认 Skill 启动 MCP Server
 ```
 
@@ -36,5 +37,5 @@
 - 实机业务验收遵循 **RED（修复前复现）→ GREEN（修复后通过）** 双源核对：
   1. **客户端白盒主证**：`state`（`/details/runtime` 签名命中、`foreground=false`、`onScreen=false`、`audio=muted`）+ `s5a3.inventory_slots` 等结构化读数；
   2. **服务端落库主证**：隔离测试服 DB 读写与协议日志；
-  3. **离屏截图辅助**：`s5a3.capture_frame`（`PrintWindow`）在离屏硬件 D3D9 表面可能偶发黑帧，仅作辅助留痕，不替代结构化与 DB 主证。
+  3. **离屏截帧取证**：`s5a3.capture_frame` 优先在渲染线程过滤主窗口抓取 `d3d9_backbuffer` 并校验 `nonBlackRatio`/`blankFrame`（`PrintWindow` 回退仅用于诊断，不计入通过证据）。
 - 每次运行结束后关闭启动器 stdin（EOF）触发优雅退出，并核查测试客户端进程、命名管道及临时测试服均 **0 残留**；报告中不得打印会话令牌、明文凭据或个人本机路径。

@@ -251,20 +251,20 @@ fn blocked(window: HWND) -> Option<bool> {
 fn native_snapshot() -> DriverResult<Snapshot> {
     let pid = std::process::id();
     window_thread::call(move |window| {
-        let (scene, ready) = match native::scene() {
+        let current = native::scene();
+        let (scene, ready) = match current {
             native::Scene::CharacterSelect(manager) => {
                 ("character_select", Some(native::roster_ready(manager)))
             }
             native::Scene::Town => ("town", None),
-            native::Scene::Unknown => ("unknown", None),
+            other => (other.name(), None),
         };
         let modal = match blocked(window) {
             Some(false) => None,
             Some(true) => Some("s5a3_blocking_ui".into()),
             None => Some("unknown".into()),
         };
-        let notice = (scene == "town" && modal.is_some() && native::key_notice().is_some())
-            .then(key_notice_ref);
+        let notice = (modal.is_some() && native::key_notice(current).is_some()).then(key_notice_ref);
         if scene == "town" && !startup_window::keep_parked() {
             startup_window::release();
         }
@@ -274,6 +274,7 @@ fn native_snapshot() -> DriverResult<Snapshot> {
             modal,
             details: json!({
                 "character_roster_ready": ready,
+                "dungeonId":current.dungeon(),
                 "key_notice_confirmation": notice,
                 "client_window": {
                     "visible": unsafe { IsWindowVisible(window) != 0 },
@@ -365,21 +366,24 @@ fn select_character(name: String) -> DriverResult<ActionOutcome> {
 
 fn confirm_notice() -> DriverResult<ActionOutcome> {
     window_thread::call(|window| {
-        if unsafe { IsWindowEnabled(window) } == 0
-            || !matches!(native::scene(), native::Scene::Town)
-        {
+        let current = native::scene();
+        if unsafe { IsWindowEnabled(window) } == 0 {
             return None;
         }
-        native::confirm_key_notice()?;
+        native::confirm_key_notice(current)?;
+        let kind = match current {
+            native::Scene::PvpLobby(None) => "pvp_dojo",
+            _ => "key_binding",
+        };
         Some(ActionOutcome {
             status: ActionPhase::Dispatched,
-            detail: json!({"notice":"key_binding"}),
+            detail: json!({"notice":kind}),
         })
     })?
     .ok_or_else(|| {
         DriverError::new(
             "stale_context",
-            "The S5A3 key-binding notice is no longer available",
+            "The S5A3 notice confirmation is no longer available",
         )
     })
 }
@@ -415,6 +419,27 @@ fn craft_recipe_slot(slot: u32, expected_item_id: u32, count: u16) -> DriverResu
     })
 }
 
+fn dispatch_gameplay(req: super::gameplay::Request) -> DriverResult<Value> {
+    window_thread::call(move |window| {
+        if matches!(
+            &req,
+            super::gameplay::Request::Cast(..)
+                | super::gameplay::Request::Packet(..)
+                | super::gameplay::Request::Channel(_)
+        ) && (unsafe { IsWindowEnabled(window) } == 0 || blocked(window) != Some(false))
+        {
+            return None;
+        }
+        native::execute(req)
+    })?
+    .ok_or_else(|| {
+        DriverError::new(
+            "stale_context",
+            "Gameplay probe unavailable or host, binding, scene or skill precondition failed",
+        )
+    })
+}
+
 fn build_driver() -> S5a3Driver {
     let report = sigprofile::current();
     let native_ui = (report.is_ready()
@@ -428,18 +453,24 @@ fn build_driver() -> S5a3Driver {
         select_character,
         confirm_notice,
     });
-    let whitebox_ui = (native_ui.is_some() && native::whitebox_binding_matches()).then_some(
-        WhiteboxUi {
+    let whitebox_ui =
+        (native_ui.is_some() && native::whitebox_binding_matches()).then_some(WhiteboxUi {
             inventory_slots: read_inventory_slots,
             craft_recipe_slot,
-        },
-    );
+        });
     let capture = std::env::var_os("DNF_AUTOTEST_ARTIFACT_DIR")
         .is_some()
         .then_some(capture_frame as fn(Option<&str>) -> DriverResult<Value>);
-    S5a3Driver::new(request_close, window_ready, native_ui)
+    let mut driver = S5a3Driver::new(request_close, window_ready, native_ui)
         .with_whitebox(whitebox_ui)
-        .with_runtime(runtime_diagnostics, capture)
+        .with_runtime(runtime_diagnostics, capture);
+    if report.is_ready() {
+        driver.gameplay = Some(super::gameplay::Bindings {
+            names: native::available(),
+            dispatch: dispatch_gameplay,
+        });
+    }
+    driver
 }
 
 #[derive(Deserialize)]
@@ -505,8 +536,7 @@ pub unsafe extern "C" fn DnfAutotestDriverInit(version: *const DnfAutotestHostVe
     if slot.is_some() {
         return 1;
     }
-    let Some(mut pipe) =
-        host_sdk::authorized_control(|k| std::env::var(k).ok(), Control::verify)
+    let Some(mut pipe) = host_sdk::authorized_control(|k| std::env::var(k).ok(), Control::verify)
     else {
         unsafe { SetLastError(ERROR_DLL_INIT_FAILED) };
         return 0;
@@ -566,6 +596,7 @@ pub unsafe extern "C" fn DnfAutotestDriverInit(version: *const DnfAutotestHostVe
                     let _ = tx.send(());
                 }
             }
+            let _ = super::backbuffer::shutdown();
             let _ = request_close();
         });
     *slot = Some(ManagedWorker {
@@ -589,8 +620,9 @@ pub extern "C" fn DnfAutotestDriverShutdown() -> i32 {
         }
     }
     let joined = worker.join.join().is_ok();
+    let restored = super::backbuffer::shutdown();
     startup_window::release();
-    i32::from(joined)
+    i32::from(joined && restored)
 }
 
 #[no_mangle]
