@@ -687,6 +687,9 @@ fn cast_target(a: usize) -> Option<usize> {
 fn tree(a: usize) -> Option<usize> {
     word(a + 0x5d74).filter(|&t| t < 2)
 }
+fn skill_tree_expanded(a: usize) -> Option<bool> {
+    byte(a + 0x5d78).map(|v| v != 0)
+}
 fn command_target(a: usize) -> Option<usize> {
     let table = pointer(a)?;
     if table != address(0x04B6CF04) || cast_target(a)? != address(0x021DA5A0) {
@@ -736,6 +739,7 @@ fn character_state(current: Scene) -> Option<Value> {
         result["useSkillCount"] = json!(word(a + 0x5df0));
         result["lastExecutedSkillId"] = json!(word(a + 0x695c));
         result["skillTreeIndex"] = json!(tree(a));
+        result["skillTreeExpanded"] = json!(skill_tree_expanded(a));
         result["currentAction"] = json!(action(a));
     }
     Some(result)

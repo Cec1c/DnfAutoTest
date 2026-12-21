@@ -193,3 +193,33 @@ def test_confirm_notice_clicks_once_and_clears_modal(tmp_path):
     result = asyncio.run(run(spec, cfg, FakeProvider(), tmp_path/"out", NoticeClient))
     assert result["ok"]
     assert NoticeClient.clicks == [("P2", {"kind": "click", "node": "s5a3:confirm_key_notice:2"})]
+
+
+def test_select_character_accepts_expected_pvp_lobby_scene(tmp_path):
+    class PvpRelogClient(FakeClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.muted = True
+            self.selected = False
+
+        async def snapshot(self, require_audio=True):
+            if not self.selected:
+                return {"scene": "character_select", "modal": None, "details": {"character_roster_ready": True}}
+            return {"scene": "pvp_lobby", "character": "Hero", "modal": None, "details": {}}
+
+        async def extension(self, name, params):
+            assert name == "s5a3.character_roster"
+            return {"characters": [{"name": "Hero"}]}
+
+        async def act(self, params):
+            assert params == {"kind": "select_character", "name": "Hero"}
+            self.selected = True
+
+    spec, cfg = plan(tmp_path)
+    spec["targets"] = ["P1"]
+    spec["fixture"] = {"accounts": {"P1": "one"}, "characters": {"P1": {"name": "Hero"}}}
+    spec["steps"] = [dict(id="reenter_pvp", target="P1", action="act",
+                          params={"kind": "select_character", "name": "Hero"},
+                          expect={"scene": "pvp_lobby", "character": "Hero"})]
+    result = asyncio.run(run(spec, cfg, FakeProvider(), tmp_path/"out", PvpRelogClient))
+    assert result["ok"]
