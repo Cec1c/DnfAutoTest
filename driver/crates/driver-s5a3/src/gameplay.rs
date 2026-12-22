@@ -9,8 +9,10 @@ pub const CHARACTER: &str = "s5a3.character_state";
 pub const SKILL: &str = "s5a3.skill_state";
 pub const QUEST: &str = "s5a3.quest_state";
 pub const CHANNEL: &str = "s5a3.change_channel";
-const OPS: [u16; 20] = [
-    7, 16, 25, 28, 29, 31, 34, 36, 42, 44, 50, 51, 52, 53, 55, 57, 132, 491, 520, 521,
+const MAX_PACKET_BYTES: usize = 520;
+const OPS: [u16; 24] = [
+    7, 16, 25, 28, 29, 31, 34, 36, 42, 44, 50, 51, 52, 53, 55, 57, 132, 260, 331, 332, 447, 491,
+    520, 521,
 ];
 
 #[derive(Debug)]
@@ -77,7 +79,7 @@ pub fn parse(name: &str, args: Value) -> DriverResult<Request> {
                 return Err(invalid());
             }
             let data = if let Some(hex) = args["hex"].as_str() {
-                if hex.len() > 512
+                if hex.len() > MAX_PACKET_BYTES * 2
                     || hex.len() % 2 != 0
                     || !hex.bytes().all(|b| b.is_ascii_hexdigit())
                 {
@@ -90,7 +92,7 @@ pub fn parse(name: &str, args: Value) -> DriverResult<Request> {
             } else {
                 serde_json::from_value::<Vec<u8>>(args["payload"].clone()).map_err(|_| invalid())?
             };
-            if data.len() > 256 {
+            if data.len() > MAX_PACKET_BYTES {
                 return Err(invalid());
             }
             Ok(Request::Packet(op, data))
@@ -115,7 +117,7 @@ pub fn schema(name: &str) -> Extension {
         PACKET => {
             args["required"] = json!(["opcode"]);
             args["oneOf"] = json!([{"required":["hex"]},{"required":["payload"]}]);
-            args["properties"] = json!({"opcode":{"type":"integer","enum":OPS},"hex":{"type":"string","pattern":"^([0-9a-fA-F]{2}){0,256}$"},"payload":{"type":"array","maxItems":256,"items":{"type":"integer","minimum":0,"maximum":255}}});
+            args["properties"] = json!({"opcode":{"type":"integer","enum":OPS},"hex":{"type":"string","pattern":"^([0-9a-fA-F]{2}){0,520}$"},"payload":{"type":"array","maxItems":MAX_PACKET_BYTES,"items":{"type":"integer","minimum":0,"maximum":255}}});
             vec!["dispatched", "opcode"]
         }
         CAST => {
@@ -159,14 +161,14 @@ mod tests {
     #[test]
     fn strict_packets() {
         for op in OPS {
-            assert!(parse(PACKET, json!({"opcode":op,"hex":"ff".repeat(256)})).is_ok());
+            assert!(parse(PACKET, json!({"opcode":op,"hex":"ff".repeat(MAX_PACKET_BYTES)})).is_ok());
         }
         for op in [0, 38, 570, 65543] {
             assert!(parse(PACKET, json!({"opcode":op,"hex":""})).is_err());
         }
         for bad in [
             json!({"opcode":7,"payload":[-1]}),
-            json!({"opcode":7,"hex":"ff".repeat(257)}),
+            json!({"opcode":7,"hex":"ff".repeat(MAX_PACKET_BYTES + 1)}),
             json!({"opcode":7,"hex":"a"}),
             json!({"opcode":7,"hex":"xx"}),
             json!({"opcode":7,"hex":"","payload":[]}),
@@ -175,6 +177,18 @@ mod tests {
         }
         assert!(
             matches!(parse(PACKET,json!({"opcode":31,"hex":"1f005D01"})),Ok(Request::Packet(31,v)) if v==[31,0,93,1])
+        );
+        assert!(
+            matches!(parse(PACKET,json!({"opcode":260,"hex":"0000000000"})),Ok(Request::Packet(260,v)) if v==[0,0,0,0,0])
+        );
+        assert!(
+            matches!(parse(PACKET,json!({"opcode":331,"hex":"012e0003020306"})),Ok(Request::Packet(331,v)) if v==[1,46,0,3,2,3,6])
+        );
+        assert!(
+            matches!(parse(PACKET,json!({"opcode":332,"hex":""})),Ok(Request::Packet(332,v)) if v.is_empty())
+        );
+        assert!(
+            matches!(parse(PACKET,json!({"opcode":447,"hex":"00020000".to_owned() + &"ff".repeat(512)})),Ok(Request::Packet(447,v)) if v.len()==516)
         );
     }
     #[test]

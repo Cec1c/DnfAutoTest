@@ -54,9 +54,10 @@ async def enter(client, params, expect):
             break
         await asyncio.sleep(.25)
     await client.act(params)
+    target_scene = expect.get("scene", "town")
     while True:
         state = await client.snapshot(False)
-        if state["scene"] == "town" and state.get("character") == params["name"]:
+        if state["scene"] == target_scene and state.get("character") == params["name"]:
             notice = state["details"].get("key_notice_confirmation")
             if notice:
                 await client.act({"kind": "click", "node": notice})
@@ -131,8 +132,8 @@ async def perform(part, client, provider, report, threshold):
         if not matches(data,expected):
             data=await observe(lambda:read_during_load(lambda:client.extension(name,params)),expected)
         # Record only public probe fields. Never serialize raw session state or actor names.
-        fields = ("commandBinding", "useSkillCount", "lastExecutedSkillId", "scene", "pvpState", "townId", "areaId", "channelType", "dungeonId", "nativeUseSkillReady",
-                  "currentAction", "skillTreeIndex", "progressAvailable", "active", "cleared",
+        fields = ("commandBinding", "useSkillCount", "lastExecutedSkillId", "scene", "pvpState", "townId", "areaId", "channelType", "isPvpChannel", "dungeonId", "nativeUseSkillReady",
+                  "currentAction", "skillTreeIndex", "skillTreeExpanded", "progressAvailable", "active", "cleared",
                   "learned", "cooldowns", "quickSlots")
         report["reads"].append({"target": client.name, "name": name,
                                 "value": {k: data[k] for k in fields if k in data}})
