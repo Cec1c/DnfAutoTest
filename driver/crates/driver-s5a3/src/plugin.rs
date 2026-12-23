@@ -1,6 +1,6 @@
 use super::{
     capture,
-    driver::{key_notice_ref, Inventory, NativeUi, S5a3Driver, WhiteboxUi},
+    driver::{key_notice_ref, Inventory, NativeUi, RosterEntry, S5a3Driver, WhiteboxUi},
     native, sigprofile, window_thread,
 };
 use automation_runtime::SessionToken;
@@ -337,7 +337,7 @@ fn set_inventory(open: bool) -> DriverResult<ActionOutcome> {
     })
 }
 
-fn read_roster() -> DriverResult<Vec<String>> {
+fn read_roster() -> DriverResult<Vec<RosterEntry>> {
     window_thread::call(|_| match native::scene() {
         native::Scene::CharacterSelect(manager) => native::roster(manager),
         _ => None,
@@ -373,6 +373,7 @@ fn confirm_notice() -> DriverResult<ActionOutcome> {
         native::confirm_key_notice(current)?;
         let kind = match current {
             native::Scene::PvpLobby(None) => "pvp_dojo",
+            native::Scene::CharacterSelect(_) => "character_select_notice",
             _ => "key_binding",
         };
         Some(ActionOutcome {
@@ -421,13 +422,19 @@ fn craft_recipe_slot(slot: u32, expected_item_id: u32, count: u16) -> DriverResu
 
 fn dispatch_gameplay(req: super::gameplay::Request) -> DriverResult<Value> {
     window_thread::call(move |window| {
-        if matches!(
-            &req,
-            super::gameplay::Request::Cast(..)
-                | super::gameplay::Request::Packet(..)
-                | super::gameplay::Request::Channel(_)
-        ) && (unsafe { IsWindowEnabled(window) } == 0 || blocked(window) != Some(false))
-        {
+        let enabled = unsafe { IsWindowEnabled(window) } != 0;
+        let allowed = match &req {
+            super::gameplay::Request::Cast(..) | super::gameplay::Request::Channel(_) => {
+                enabled && blocked(window) == Some(false)
+            }
+            super::gameplay::Request::Packet(op, _) => {
+                enabled
+                    && (blocked(window) == Some(false)
+                        || native::packet_allowed_under_expected_ui(*op))
+            }
+            _ => true,
+        };
+        if !allowed {
             return None;
         }
         native::execute(req)

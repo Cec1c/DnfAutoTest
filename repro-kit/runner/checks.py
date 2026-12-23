@@ -6,7 +6,7 @@ from pathlib import Path
 
 from sandbox_sdk.provider import validate_sandbox
 
-READS = {"s5a3.character_state", "s5a3.quest_state", "s5a3.skill_state"}
+READS = {"s5a3.character_roster", "s5a3.character_state", "s5a3.quest_state", "s5a3.skill_state"}
 ACTIONS = READS | {"s5a3.change_channel", "s5a3.send_packet", "s5a3.use_skill", "s5a3.capture_frame"}
 
 

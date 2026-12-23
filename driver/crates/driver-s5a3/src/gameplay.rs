@@ -10,9 +10,9 @@ pub const SKILL: &str = "s5a3.skill_state";
 pub const QUEST: &str = "s5a3.quest_state";
 pub const CHANNEL: &str = "s5a3.change_channel";
 const MAX_PACKET_BYTES: usize = 520;
-const OPS: [u16; 24] = [
-    7, 16, 25, 28, 29, 31, 34, 36, 42, 44, 50, 51, 52, 53, 55, 57, 132, 260, 331, 332, 447, 491,
-    520, 521,
+const OPS: [u16; 29] = [
+    5, 6, 7, 16, 25, 28, 29, 31, 34, 36, 42, 44, 50, 51, 52, 53, 55, 57, 132, 260, 331, 332, 447,
+    491, 520, 521, 692, 870, 1273,
 ];
 
 #[derive(Debug)]
@@ -163,7 +163,7 @@ mod tests {
         for op in OPS {
             assert!(parse(PACKET, json!({"opcode":op,"hex":"ff".repeat(MAX_PACKET_BYTES)})).is_ok());
         }
-        for op in [0, 38, 570, 65543] {
+        for op in [0, 4, 38, 570, 871, 1233, 1274, 65543] {
             assert!(parse(PACKET, json!({"opcode":op,"hex":""})).is_err());
         }
         for bad in [
@@ -190,6 +190,15 @@ mod tests {
         assert!(
             matches!(parse(PACKET,json!({"opcode":447,"hex":"00020000".to_owned() + &"ff".repeat(512)})),Ok(Request::Packet(447,v)) if v.len()==516)
         );
+        assert!(
+            matches!(parse(PACKET,json!({"opcode":870,"hex":"0000000001000000"})),Ok(Request::Packet(870,v)) if v==[0,0,0,0,1,0,0,0])
+        );
+        assert!(
+            matches!(parse(PACKET,json!({"opcode":1273,"hex":""})),Ok(Request::Packet(1273,v)) if v.is_empty())
+        );
+        for op in [5u16, 6, 692] {
+            assert!(matches!(parse(PACKET,json!({"opcode":op,"hex":"00"})),Ok(Request::Packet(got,_)) if got==op));
+        }
     }
     #[test]
     fn state_filters_and_cast_are_bounded() {
