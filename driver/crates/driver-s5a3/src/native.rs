@@ -906,11 +906,15 @@ fn character_state(current: Scene) -> Option<Value> {
         result["skillTreeIndex"] = json!(tree(a));
         result["skillTreeExpanded"] = json!(skill_tree_expanded(a));
         result["currentAction"] = json!(action(a));
-        result["isPvpPrivate"] = json!(byte(a + 0x115c).and_then(|v| match v {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }));
+        // CTownCharacter singleton sits at 0x057B6FB8; IsPVPPrivateCharacter (0x0269E8D0)
+        // reads [CTownCharacter+0x115C].
+        result["isPvpPrivate"] = json!(pointer(address(0x057B_6FB8))
+            .and_then(|town_char| byte(town_char + 0x115c))
+            .and_then(|v| match v {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            }));
         // Embedded PvPInfo sits at actor+0x4088 (Character::vt+0xAC4); op1233 writes
         // PvPInfo+0x90 (cur) -> actor+0x4118 and PvPInfo+0x94 (max) -> actor+0x411C.
         result["pvpPrivateConvertCur"] = json!(word(a + 0x4118).map(|v| v as u32));

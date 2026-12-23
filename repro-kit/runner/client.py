@@ -87,8 +87,11 @@ class Client:
                 self.violations += 1
                 if self.pid and process_alive(self.pid):
                     import win32api
-                    with win32api.OpenProcess(1, False, self.pid) as handle:
+                    handle = win32api.OpenProcess(1, False, self.pid)
+                    try:
                         win32api.TerminateProcess(handle, 99)
+                    finally:
+                        win32api.CloseHandle(handle)
                 return
 
     async def start(self):
