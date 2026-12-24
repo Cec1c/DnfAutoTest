@@ -27,11 +27,20 @@ impl Inventory {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RosterEntry {
+    pub name: String,
+    pub job: Option<u32>,
+    pub grow_type: Option<u32>,
+    pub level: Option<u32>,
+    pub is_pvp_private: Option<bool>,
+}
+
 pub(super) struct NativeUi {
     pub snapshot: fn() -> DriverResult<Snapshot>,
     pub inventory: fn() -> DriverResult<Option<Inventory>>,
     pub set_inventory: fn(bool) -> DriverResult<ActionOutcome>,
-    pub roster: fn() -> DriverResult<Vec<String>>,
+    pub roster: fn() -> DriverResult<Vec<RosterEntry>>,
     pub select_character: fn(String) -> DriverResult<ActionOutcome>,
     pub confirm_notice: fn() -> DriverResult<ActionOutcome>,
 }
@@ -547,7 +556,16 @@ impl DnfDriver for S5a3Driver {
                 let rows: Vec<_> = (ui.roster)()?
                     .into_iter()
                     .enumerate()
-                    .map(|(slot, name)| json!({"slot":slot,"name":name}))
+                    .map(|(slot, entry)| {
+                        json!({
+                            "slot": slot,
+                            "name": entry.name,
+                            "job": entry.job,
+                            "growType": entry.grow_type,
+                            "level": entry.level,
+                            "isPvpPrivate": entry.is_pvp_private,
+                        })
+                    })
                     .collect();
                 Ok(json!({"characters":rows}))
             }
@@ -727,5 +745,45 @@ mod tests {
         assert_eq!(crafted["dispatched"], true);
         assert_eq!(crafted["opcode"], 25);
         assert_eq!(crafted["slot"], 69);
+    }
+
+    #[test]
+    fn character_roster_serializes_pvp_private_metadata_without_fabricating_unknowns() {
+        let native = NativeUi {
+            snapshot: || unreachable!(),
+            inventory: || unreachable!(),
+            set_inventory: |_| unreachable!(),
+            roster: || {
+                Ok(vec![
+                    RosterEntry {
+                        name: "PvpHero".into(),
+                        job: Some(0),
+                        grow_type: Some(1),
+                        level: Some(85),
+                        is_pvp_private: Some(true),
+                    },
+                    RosterEntry {
+                        name: "UnknownMeta".into(),
+                        job: Some(9),
+                        grow_type: Some(0),
+                        level: None,
+                        is_pvp_private: None,
+                    },
+                ])
+            },
+            select_character: |_| unreachable!(),
+            confirm_notice: || unreachable!(),
+        };
+        let mut driver = S5a3Driver::new(|| unreachable!(), || Some(true), Some(native));
+        let roster = driver.extension(CHARACTER_ROSTER, json!({})).unwrap();
+        assert_eq!(
+            roster,
+            json!({
+                "characters": [
+                    {"slot": 0, "name": "PvpHero", "job": 0, "growType": 1, "level": 85, "isPvpPrivate": true},
+                    {"slot": 1, "name": "UnknownMeta", "job": 9, "growType": 0, "level": null, "isPvpPrivate": null}
+                ]
+            })
+        );
     }
 }

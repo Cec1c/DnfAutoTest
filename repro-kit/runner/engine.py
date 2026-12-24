@@ -134,7 +134,9 @@ async def perform(part, client, provider, report, threshold):
         # Record only public probe fields. Never serialize raw session state or actor names.
         fields = ("commandBinding", "useSkillCount", "lastExecutedSkillId", "scene", "pvpState", "townId", "areaId", "channelType", "isPvpChannel", "dungeonId", "nativeUseSkillReady",
                   "currentAction", "skillTreeIndex", "skillTreeExpanded", "progressAvailable", "active", "cleared",
-                  "learned", "cooldowns", "quickSlots")
+                  "learned", "cooldowns", "quickSlots",
+                  "characters", "isPvpPrivate", "pvpPrivateConvertCur", "pvpPrivateConvertMax",
+                  "ui34dVisible", "ui2d6Visible", "ui3beVisible", "ui3bfVisible", "ui174Visible")
         report["reads"].append({"target": client.name, "name": name,
                                 "value": {k: data[k] for k in fields if k in data}})
         return

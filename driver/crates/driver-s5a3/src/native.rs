@@ -1,5 +1,5 @@
 use super::{
-    driver::Inventory,
+    driver::{Inventory, RosterEntry},
     sigprofile::{self, S5a3Offsets},
 };
 use std::{mem::size_of, ptr};
@@ -11,6 +11,11 @@ use windows_sys::Win32::System::{
 const IMAGE_BASE: usize = 0x0040_0000;
 const INVENTORY: i32 = 221;
 const KEY_NOTICE: i32 = 0x2D6;
+const UI_PVP_PRIVATE_CREATE: i32 = 0x34D;
+const UI_PVP_CONVERT_MAIN: i32 = 0x3BE;
+const UI_PVP_CONVERT_CONFIRM: i32 = 0x3BF;
+const UI_PVP_CONVERT_GUIDE: i32 = 0x174;
+const SECURITY_MANAGER_VA: usize = 0x057F_8A18;
 const KEY_NOTICE_TEXT: &str =
     "正在修改当前空格键的快捷键。为了更好的键盘操作，请将设置的功能更改为其它按键。";
 const PVP_DOJO_NOTICE_TEXT: &str =
@@ -273,7 +278,67 @@ pub(super) fn roster_ready(manager: usize) -> bool {
     byte(manager + 0x9c) == Some(1) && byte(manager + 0x10c) == Some(0)
 }
 
-pub(super) fn roster(manager: usize) -> Option<Vec<String>> {
+fn security_entry(handle: u32) -> Option<u32> {
+    let sec_mgr = pointer(address(SECURITY_MANAGER_VA))?;
+    let bucket_idx = (handle >> 16) as usize;
+    let item_idx = (handle & 0xFFFF) as usize;
+    let bucket = pointer(
+        sec_mgr
+            .checked_add(0x24)?
+            .checked_add(bucket_idx.checked_mul(4)?)?,
+    )?;
+    word(
+        bucket
+            .checked_add(0x2114)?
+            .checked_add(item_idx.checked_mul(4)?)?,
+    )
+    .map(|v| v as u32)
+}
+
+fn decode_safe_u32(enc: u32, entry: u32) -> u32 {
+    let key16 = entry & 0xFFFF;
+    enc ^ ((key16 << 16) | key16)
+}
+
+fn decode_safe_bool(enc: u8, entry: u32) -> Option<bool> {
+    let key16 = (entry & 0xFFFF) as u16;
+    let check16 = (entry >> 16) as u16;
+    let plain = enc ^ (key16 as u8);
+    if ((plain as u16) ^ key16) != check16 {
+        return None;
+    }
+    match plain {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+fn read_safe_u32(at: usize) -> Option<u32> {
+    let handle = word(at)? as u32;
+    let enc = word(at + 4)? as u32;
+    let entry = security_entry(handle)?;
+    Some(decode_safe_u32(enc, entry))
+}
+
+fn read_safe_bool(at: usize) -> Option<bool> {
+    let handle = word(at)? as u32;
+    let enc = byte(at + 4)?;
+    let entry = security_entry(handle)?;
+    decode_safe_bool(enc, entry)
+}
+
+fn resolve_pvp_private_flag(char_obj_flag: Option<bool>, safe_bool_flag: Option<bool>) -> Option<bool> {
+    match (char_obj_flag, safe_bool_flag) {
+        (Some(a), Some(b)) if a == b => Some(a),
+        (Some(_), Some(_)) => None,
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+pub(super) fn roster(manager: usize) -> Option<Vec<RosterEntry>> {
     if !roster_ready(manager) {
         return None;
     }
@@ -283,8 +348,39 @@ pub(super) fn roster(manager: usize) -> Option<Vec<String>> {
     if rows % 0x450 != 0 || rows / 0x450 > 400 {
         return None;
     }
-    (0..rows / 0x450)
-        .map(|row| text(pointer(begin + row * 0x450)?, 32))
+    let count = rows / 0x450;
+    let char_begin = word(manager + 0xa4).unwrap_or(0);
+    let char_end = word(manager + 0xa8).unwrap_or(0);
+    let char_count = char_end
+        .checked_sub(char_begin)
+        .filter(|&span| char_begin != 0 && span % 4 == 0 && span / 4 <= 400)
+        .map_or(0, |span| span / 4);
+    (0..count)
+        .map(|row| {
+            let slot = begin + row * 0x450;
+            let name = text(pointer(slot)?, 32)?;
+            let job = word(slot + 0x04).map(|v| v as u32);
+            let grow_type = word(slot + 0x08).map(|v| (v as u32) & 0x0F);
+            let level = read_safe_u32(slot + 0x14).filter(|&lv| (1..=255).contains(&lv));
+            let char_obj_flag = (row < char_count)
+                .then(|| pointer(char_begin + row * 4))
+                .flatten()
+                .and_then(|obj| byte(obj + 0x115c))
+                .and_then(|v| match v {
+                    0 => Some(false),
+                    1 => Some(true),
+                    _ => None,
+                });
+            let safe_bool_flag = read_safe_bool(slot + 0x3dc);
+            let is_pvp_private = resolve_pvp_private_flag(char_obj_flag, safe_bool_flag);
+            Some(RosterEntry {
+                name,
+                job,
+                grow_type,
+                level,
+                is_pvp_private,
+            })
+        })
         .collect()
 }
 
@@ -303,7 +399,7 @@ pub(super) fn select_character(name: &str) -> Option<()> {
     let mut matches = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.as_str() == name);
+        .filter(|(_, row)| row.name.as_str() == name);
     let (row, _) = matches.next()?;
     if matches.next().is_some() {
         return None;
@@ -384,7 +480,11 @@ fn expected_notice_text(current: Scene) -> Option<&'static str> {
 }
 
 pub(super) fn key_notice(current: Scene) -> Option<usize> {
-    let expected = expected_notice_text(current)?;
+    let expected = expected_notice_text(current);
+    let char_select_single_ok = matches!(current, Scene::CharacterSelect(_));
+    if expected.is_none() && !char_select_single_ok {
+        return None;
+    }
     let o = offsets()?;
     let manager = pointer(rva(o.window_manager))?;
     let window = registered_window(manager, KEY_NOTICE)??;
@@ -400,6 +500,9 @@ pub(super) fn key_notice(current: Scene) -> Option<usize> {
     if !is_visible(button)? || byte(button + 0x61)? == 0 {
         return None;
     }
+    let Some(expected) = expected else {
+        return Some(window);
+    };
     let wrapper = pointer(window + 0x38)?;
     let lines = pointer(wrapper + 0x3bc)?;
     let start = pointer(lines + 0x10)?;
@@ -442,6 +545,50 @@ fn registered_window(manager: usize, id: i32) -> Option<Option<usize>> {
         0 => Some(None),
         4 => Some(Some(pointer(begin)?)),
         _ => None,
+    }
+}
+
+fn ui_visible(manager: usize, id: i32) -> Option<bool> {
+    let entries = manager + 0x104 + 20 * id as usize;
+    let begin = word(entries + 4)?;
+    let end = word(entries + 8)?;
+    let capacity = word(entries + 12)?;
+    if !(begin <= end && end <= capacity) || (begin == 0 && capacity != 0) {
+        return None;
+    }
+    let span = end - begin;
+    if span % 4 != 0 || span > 64 {
+        return None;
+    }
+    for at in (begin..end).step_by(4) {
+        let window = pointer(at)?;
+        let root = pointer(window + 0x30)?;
+        if is_visible(root)? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+pub(super) fn packet_allowed_under_expected_ui(op: u16) -> bool {
+    let Some(o) = offsets() else {
+        return false;
+    };
+    let Some(wm) = pointer(rva(o.window_manager)) else {
+        return false;
+    };
+    for id in [1107, KEY_NOTICE, 0x4B0, 0x1E3] {
+        if ui_visible(wm, id) != Some(false) {
+            return false;
+        }
+    }
+    match (op, scene()) {
+        (5, Scene::CharacterSelect(_)) => ui_visible(wm, UI_PVP_PRIVATE_CREATE) == Some(true),
+        (1273, Scene::PvpLobby(_)) => {
+            ui_visible(wm, UI_PVP_CONVERT_MAIN) == Some(true)
+                || ui_visible(wm, UI_PVP_CONVERT_CONFIRM) == Some(true)
+        }
+        _ => false,
     }
 }
 
@@ -707,14 +854,32 @@ fn action(a: usize) -> Option<i32> {
     Some(unsafe { state(a) })
 }
 fn character_state(current: Scene) -> Option<Value> {
-    let manager = pointer(rva(offsets()?.scene_manager))?;
+    let o = offsets()?;
+    let manager = pointer(rva(o.scene_manager))?;
     let channel = word(manager + 0xfc8)?;
     let pvp = match current {
         Scene::PvpMatch(v) | Scene::PvpLobby(Some(v)) => Some(v),
         _ => None,
     };
-    let mut result = json!({"scene":current.name(),"channelType":channel,"isPvpChannel":is_pvp(channel),
-        "pvpState":pvp,"dungeonId":current.dungeon(),"townId":null,"areaId":null});
+    let wm = pointer(rva(o.window_manager));
+    let ui_flag = |id: i32| wm.and_then(|m| ui_visible(m, id));
+    let mut result = json!({
+        "scene": current.name(),
+        "channelType": channel,
+        "isPvpChannel": is_pvp(channel),
+        "pvpState": pvp,
+        "dungeonId": current.dungeon(),
+        "townId": null,
+        "areaId": null,
+        "isPvpPrivate": null,
+        "pvpPrivateConvertCur": null,
+        "pvpPrivateConvertMax": null,
+        "ui34dVisible": ui_flag(UI_PVP_PRIVATE_CREATE),
+        "ui2d6Visible": ui_flag(KEY_NOTICE),
+        "ui3beVisible": ui_flag(UI_PVP_CONVERT_MAIN),
+        "ui3bfVisible": ui_flag(UI_PVP_CONVERT_CONFIRM),
+        "ui174Visible": ui_flag(UI_PVP_CONVERT_GUIDE),
+    });
     if matches!(current, Scene::Town | Scene::PvpLobby(None)) {
         let town = pointer(manager + 0xb4)?;
         result["townId"] = json!(word(town + 0x1e4)? as i32);
@@ -741,6 +906,19 @@ fn character_state(current: Scene) -> Option<Value> {
         result["skillTreeIndex"] = json!(tree(a));
         result["skillTreeExpanded"] = json!(skill_tree_expanded(a));
         result["currentAction"] = json!(action(a));
+        // CTownCharacter singleton sits at 0x057B6FB8; IsPVPPrivateCharacter (0x0269E8D0)
+        // reads [CTownCharacter+0x115C].
+        result["isPvpPrivate"] = json!(pointer(address(0x057B_6FB8))
+            .and_then(|town_char| byte(town_char + 0x115c))
+            .and_then(|v| match v {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            }));
+        // Embedded PvPInfo sits at actor+0x4088 (Character::vt+0xAC4); op1233 writes
+        // PvPInfo+0x90 (cur) -> actor+0x4118 and PvPInfo+0x94 (max) -> actor+0x411C.
+        result["pvpPrivateConvertCur"] = json!(word(a + 0x4118).map(|v| v as u32));
+        result["pvpPrivateConvertMax"] = json!(word(a + 0x411c).map(|v| v as u32));
     }
     Some(result)
 }
@@ -977,6 +1155,14 @@ fn packet(op: u16, bytes: Vec<u8>) -> Option<Value> {
     Some(json!({"opcode":op,"dispatched":true,"bytes":bytes.len()}))
 }
 
+fn packet_allowed_in_scene(op: u16, current: Scene) -> bool {
+    match op {
+        5 | 6 | 692 | 870 => matches!(current, Scene::CharacterSelect(_)),
+        1273 => matches!(current, Scene::PvpLobby(_)),
+        _ => current.playing(),
+    }
+}
+
 pub(super) fn execute(req: Request) -> Option<Value> {
     if !loopback() {
         return None;
@@ -994,7 +1180,7 @@ pub(super) fn execute(req: Request) -> Option<Value> {
         Request::Channel(id) if matches!(current, Scene::Town | Scene::PvpLobby(None)) => {
             change_channel(id)
         }
-        Request::Packet(op, data) if current.playing() => packet(op, data),
+        Request::Packet(op, data) if packet_allowed_in_scene(op, current) => packet(op, data),
         _ => None,
     }
 }
@@ -1042,5 +1228,54 @@ mod gameplay_tests {
         assert_eq!(expected_notice_text(Scene::PvpLobby(Some(5))), None);
         assert_eq!(expected_notice_text(Scene::PvpMatch(4)), None);
         assert_eq!(expected_notice_text(Scene::Dungeon(Some(5000))), None);
+    }
+    #[test]
+    fn packet_scene_gating_scopes_pvp_private_ops() {
+        for op in [5u16, 6, 692, 870] {
+            assert!(packet_allowed_in_scene(op, Scene::CharacterSelect(1)));
+            assert!(!packet_allowed_in_scene(op, Scene::Town));
+            assert!(!packet_allowed_in_scene(op, Scene::PvpLobby(None)));
+            assert!(!packet_allowed_in_scene(op, Scene::Login));
+        }
+        assert!(packet_allowed_in_scene(1273, Scene::PvpLobby(None)));
+        assert!(packet_allowed_in_scene(1273, Scene::PvpLobby(Some(5))));
+        assert!(!packet_allowed_in_scene(1273, Scene::Town));
+        assert!(!packet_allowed_in_scene(1273, Scene::CharacterSelect(1)));
+        assert!(!packet_allowed_in_scene(1273, Scene::PvpMatch(2)));
+        assert!(packet_allowed_in_scene(7, Scene::Town));
+        assert!(packet_allowed_in_scene(7, Scene::PvpLobby(None)));
+        assert!(!packet_allowed_in_scene(7, Scene::CharacterSelect(1)));
+    }
+    #[test]
+    fn safe_int_and_safe_bool_decoding_verify_checksums() {
+        let key16: u16 = 0x5A3C;
+        let level: u32 = 85;
+        let enc_level = level ^ (((key16 as u32) << 16) | (key16 as u32));
+        assert_eq!(decode_safe_u32(enc_level, key16 as u32), 85);
+
+        let entry_true = (((1u16 ^ key16) as u32) << 16) | (key16 as u32);
+        let enc_true = 1u8 ^ (key16 as u8);
+        assert_eq!(decode_safe_bool(enc_true, entry_true), Some(true));
+
+        let entry_false = (((0u16 ^ key16) as u32) << 16) | (key16 as u32);
+        let enc_false = 0u8 ^ (key16 as u8);
+        assert_eq!(decode_safe_bool(enc_false, entry_false), Some(false));
+
+        // Tampered checksum or non-boolean plaintext must return None (anti-false-green).
+        assert_eq!(decode_safe_bool(enc_true ^ 1, entry_true), None);
+        let entry_bad_val = (((2u16 ^ key16) as u32) << 16) | (key16 as u32);
+        assert_eq!(decode_safe_bool(2u8 ^ (key16 as u8), entry_bad_val), None);
+    }
+    #[test]
+    fn pvp_private_flag_cross_check_rejects_disagreement() {
+        assert_eq!(resolve_pvp_private_flag(Some(true), Some(true)), Some(true));
+        assert_eq!(
+            resolve_pvp_private_flag(Some(false), Some(false)),
+            Some(false)
+        );
+        assert_eq!(resolve_pvp_private_flag(Some(true), Some(false)), None);
+        assert_eq!(resolve_pvp_private_flag(Some(true), None), Some(true));
+        assert_eq!(resolve_pvp_private_flag(None, Some(false)), Some(false));
+        assert_eq!(resolve_pvp_private_flag(None, None), None);
     }
 }
